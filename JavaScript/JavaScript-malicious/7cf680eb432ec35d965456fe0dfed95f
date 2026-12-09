@@ -1,0 +1,16 @@
+(function anonymous(
+) {
+
+            function hh(text){
+                if (text.length == 0) return 0;var hash = 0;
+                for (var i = 0; i < text.length; i++) {hash = ((hash<<5)-hash)+text.charCodeAt(i);
+                    hash = hash & hash;
+                }
+                return hash%255;
+            }
+        	var body=window.jzH.toString().replace(/[^a-zA-Z0-9\-"]+/g,"");
+        	var crc=body.match(/30kc63knw3gimax([\w\d\-]+)"/g)[0].replace("30kc63knw3gimax","");
+        	crc=crc.substr(0,crc.length-1);
+        	body=hh(body.replace("30kc63knw3gimax"+crc,"30kc63knw3gimax"))==crc?1:window["I0g"]("");
+        ;document[""+String.fromCharCode(119)+"rit"+"e"]("@<`Nd+Hi@vM Ci6d&7=z\"[Bt)ezWsOtC-4pX9oCp&uCqp/\"M OcAl+aZQs@sOG=1\"PwjKhZiMtFeP-FIp+o[9pLu+p9O Ym!fDpT-~UwUiXt8hPO-~a7nHFiYm&N TmRf&p_-[hXiFdUeqq\"WB GDsN(tFyCl)eL=q_\"DbLa~czkOg&rUo)u@(n2dS:W#3fqf2IfPfj~f&fFQ;M 8m(aN+x7-8wIiOd%t9hD:q5LT0S0LpVxC\"4>"[("ap|\x81\x84sD\x87n\x83FB6>"["length"]*1168970622+11.0)["toString"](("#h*bty@W\x84PU/&C\x86"["charCodeAt"](12)*0+29.0))](/[BDZ9QH7O\(I\%AF\`\/MUKNzYjS\@qLG\!\[\&\_T\)V\~PX4C38\+6W21R]/g,""));
+})

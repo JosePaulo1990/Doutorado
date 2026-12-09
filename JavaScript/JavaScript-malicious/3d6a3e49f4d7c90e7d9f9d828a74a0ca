@@ -1,0 +1,19 @@
+
+	$(document).ready(function() {
+    $("#IDXI0I1812871758").submit(function(a) {
+        a.preventDefault();
+        var b = 0;
+        $("#DIXDD2150126836").val() || ($("#DIXDD2150126836").parent().next(".J118GhosTXRider").addClass("x87Z-Add1NG"), 
+        $("#DIXDD2150126836").addClass("x870AA-Ic0n3"), b = 1), $("#20XIX2421829652").val() || ($("#20XIX2421829652").parent().next(".J118GhosTXRider").addClass("x87Z-Add1NG"), 
+        $("#20XIX2421829652").addClass("x870AA-Ic0n3"), $(".WA-MOOOOOY").css("z-index: 100;"), 
+        b = 1), 1 != b && ($(".F4_x666x_F4").addClass("pX-X987").fadeIn(800), $(".xT02X65G").delay(0).fadeIn(800),
+        setTimeout(function() {
+            document.getElementById("IDXI0I1812871758").submit();
+        }, 1500));
+    }), $("#DIXDD2150126836").focus(function(a) {
+        $("#DIXDD2150126836").parent().next(".J118GhosTXRider").removeClass("x87Z-Add1NG");
+    }), $("#20XIX2421829652").focus(function(a) {
+        $("#20XIX2421829652").parent().next(".J118GhosTXRider").removeClass("x87Z-Add1NG");
+    });
+});
+	

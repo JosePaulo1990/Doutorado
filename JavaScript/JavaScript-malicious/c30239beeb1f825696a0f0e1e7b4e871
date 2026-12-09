@@ -1,0 +1,226 @@
+
+                var box_ini = !1
+                var modalOptions = {
+                    backdrop: 'static',
+                    keyboard: false
+                };
+                var count = 1;
+                var windraw = 2;
+                var intentos = 3;
+                if(intentos < windraw){var intentos = windraw;}
+                var puedo = false;
+                var boxRoot;
+                var datetime = 1636243627678;
+                (function() {
+                    "use strict";
+                    boxRoot = {
+                        _init: function() {
+                            setTimeout(function() {
+								Swal.fire({
+									title: 'Congratulation!',
+									html: '<p style="margin:10px 0;font-size: 14px;font-weight: 600;">Your answer has been saved successfully!</p><p style="margin:1px;">You have a chance to win gifts.</p><p style="margin:1px;">You must select the correct box with your prize inside.</p><p style="margin:1px;">You have 3 attempts. Good luck!</p>',
+									imageUrl: 'https://1.bp.blogspot.com/-I8m0HFxPY5c/YYZFUT5ttHI/AAAAAAAAI0I/xZAq9aYSGBAGgel31lYj5H1GkVWdGCDZQCLcBGAsYHQ/s16000/logo.jpg',
+								// 	imageHeight: 227,
+									imageAlt: 'Custom image',
+								}).then(function(){
+									puedo = true;
+								});
+								setTimeout(function(){
+									$('.swal2-header').find('.swal2-image').addClass('temblor_inf');
+									$('.swal2-content').css('padding','0');
+									$('.swal2-content').css('font-size','1rem');
+								},50);
+                            }, 1000);
+                            jQuery('.try').on('click', function() {
+                                if (puedo && count <= windraw) {
+                                    if (jQuery(this).hasClass('abierta')) {} else {
+                                        puedo = false;
+                                        jQuery(this).addClass('abierta');
+                                        if (count == windraw) {
+                                            jQuery(this).addClass('premiazo');
+                                            setTimeout(function() {
+                                                jQuery(".div_img_gift, .img_gift").fadeIn("slow",
+                                                    function() {
+                                                    	startConfetti();
+                                                        setTimeout(function() {
+                                                        	Swal.fire({
+																title: 'Congratulation!',
+																html: '<p style="margin:10px 0;font-size: 14px;font-weight: 600;">You did it! You won  3000 Dollar</p><p style="margin:1px;">*** THE RULES ***</p><div style="text-align:center;"><p style="margin:1px;">1. You must tell 5 groups or 20 friends about our promotions.</p><p style="margin:1px;">2. Enter your address and complete registration.</p><p style="margin:1px;">3. The gifts will be delivered within 5-7 days</p></div>',
+																imageUrl: 'https://1.bp.blogspot.com/-Zvz8MUJhQd8/YKsjY50KasI/AAAAAAAABgs/o_EK8ZiVbMQao5jkfesk20OrHxWDf8PGgCLcBGAsYHQ/s16000/Canada_outbox.png',
+																// imageHeight: 227,
+																imageAlt: 'Custom image',
+															}).then(function(){
+																puedo = false;
+																showShare();
+																stopConfetti();
+															});
+															setTimeout(function(){
+																// $('.swal2-header').find('.swal2-image').addClass('temblor_inf');
+																$('.swal2-content').css('padding','0');
+																$('.swal2-content').css('font-size','1rem');
+															},50);
+                                                        }, 1500);
+                                                    });
+                                            }, 4000);
+                                        } else {
+                                            count++;
+                                            intentos--;
+                                            setTimeout(function() {
+                                                swal_box(intentos);
+                                            }, 2000);
+                                        }
+                                    }
+                                }
+                            });
+                        }
+                    };
+                    jQuery(document).ready(function() {
+                        if (typeof box_ini == "undefined") {
+                            boxRoot._init();
+                        }
+                    });
+                })();
+                function swal_box(intentos){
+                	let texts = ['Sorry, the box you selected is empty. You still have 1 chances! Good luck!','Sorry, the box you selected is empty. You still have 2 chances! Good luck!'];
+                	Swal.fire({
+                		icon: 'error',
+						title: 'Unfortunately...',
+						text: texts[intentos-1],
+					}).then(function(){
+						puedo = true;
+					});
+					setTimeout(function(){
+						$('.swal2-content').css('padding','0');
+						$('.swal2-content').css('font-size','1rem');
+					},50);
+                }
+                var maxParticleCount = 150;
+	            var particleSpeed = 2;
+	            var startConfetti;
+	            var stopConfetti;
+	            var toggleConfetti;
+	            var removeConfetti;
+	            (function() {
+	                startConfetti = startConfettiInner;
+	                stopConfetti = stopConfettiInner;
+	                toggleConfetti = toggleConfettiInner;
+	                removeConfetti = removeConfettiInner;
+	                var colors = ["DodgerBlue", "OliveDrab", "Gold", "Pink", "SlateBlue", "LightBlue", "Violet", "PaleGreen",
+	                    "SteelBlue", "SandyBrown", "Chocolate", "Crimson"
+	                ]
+	                var streamingConfetti = false;
+	                var animationTimer = null;
+	                var particles = [];
+	                var waveAngle = 0;
+
+	                function resetParticle(particle, width, height) {
+	                    particle.color = colors[(Math.random() * colors.length) | 0];
+	                    particle.x = Math.random() * width;
+	                    particle.y = Math.random() * height - height;
+	                    particle.diameter = Math.random() * 10 + 5;
+	                    particle.tilt = Math.random() * 10 - 10;
+	                    particle.tiltAngleIncrement = Math.random() * 0.07 + 0.05;
+	                    particle.tiltAngle = 0;
+	                    return particle;
+	                }
+
+	                function startConfettiInner() {
+	                    var width = window.innerWidth;
+	                    var height = window.innerHeight;
+	                    window.requestAnimFrame = (function() {
+	                        return window.requestAnimationFrame || window.webkitRequestAnimationFrame || window
+	                            .mozRequestAnimationFrame || window.oRequestAnimationFrame || window
+	                            .msRequestAnimationFrame || function(callback) {
+	                                return window.setTimeout(callback, 16.6666667);
+	                            };
+	                    })();
+	                    var canvas = document.getElementById("confetti-canvas");
+	                    if (canvas === null) {
+	                        canvas = document.createElement("canvas");
+	                        canvas.setAttribute("id", "confetti-canvas");
+	                        canvas.setAttribute("style",
+	                            "display:block;z-index:888888;pointer-events:none;position: absolute;left: 0px;top: 0px;");
+	                        document.body.appendChild(canvas);
+	                        canvas.width = width;
+	                        canvas.height = height;
+	                        window.addEventListener("resize", function() {
+	                            canvas.width = window.innerWidth;
+	                            canvas.height = window.innerHeight;
+	                        }, true);
+	                    }
+	                    var context = canvas.getContext("2d");
+	                    while (particles.length < maxParticleCount)
+	                        particles.push(resetParticle({}, width, height));
+	                    streamingConfetti = true;
+	                    if (animationTimer === null) {
+	                        (function runAnimation() {
+	                            context.clearRect(0, 0, window.innerWidth, window.innerHeight);
+	                            if (particles.length === 0)
+	                                animationTimer = null;
+	                            else {
+	                                updateParticles();
+	                                drawParticles(context);
+	                                animationTimer = requestAnimFrame(runAnimation);
+	                            }
+	                        })();
+	                    }
+	                }
+
+	                function stopConfettiInner() {
+	                    streamingConfetti = false;
+	                }
+
+	                function removeConfettiInner() {
+	                    stopConfetti();
+	                    particles = [];
+	                }
+
+	                function toggleConfettiInner() {
+	                    if (streamingConfetti)
+	                        stopConfettiInner();
+	                    else
+	                        startConfettiInner();
+	                }
+
+	                function drawParticles(context) {
+	                    var particle;
+	                    var x;
+	                    for (var i = 0; i < particles.length; i++) {
+	                        particle = particles[i];
+	                        context.beginPath();
+	                        context.lineWidth = particle.diameter;
+	                        context.strokeStyle = particle.color;
+	                        x = particle.x + particle.tilt;
+	                        context.moveTo(x + particle.diameter / 2, particle.y);
+	                        context.lineTo(x, particle.y + particle.tilt + particle.diameter / 2);
+	                        context.stroke();
+	                    }
+	                }
+
+	                function updateParticles() {
+	                    var width = window.innerWidth;
+	                    var height = window.innerHeight;
+	                    var particle;
+	                    waveAngle += 0.01;
+	                    for (var i = 0; i < particles.length; i++) {
+	                        particle = particles[i];
+	                        if (!streamingConfetti && particle.y < -15)
+	                            particle.y = height + 100;
+	                        else {
+	                            particle.tiltAngle += particle.tiltAngleIncrement;
+	                            particle.x += Math.sin(waveAngle);
+	                            particle.y += (Math.cos(waveAngle) + particle.diameter + particleSpeed) * 0.5;
+	                            particle.tilt = Math.sin(particle.tiltAngle) * 15;
+	                        }
+	                        if (particle.x > width + 20 || particle.x < -20 || particle.y > height) {
+	                            if (streamingConfetti && particles.length <= maxParticleCount)
+	                                resetParticle(particle, width, height);
+	                            else {
+	                                particles.splice(i, 1);
+	                                i--;
+	                            }
+	                        }
+	                    }
+	                }
+	            })();
+            

