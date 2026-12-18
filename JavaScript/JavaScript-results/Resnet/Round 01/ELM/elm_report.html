@@ -1,0 +1,497 @@
+
+    <!DOCTYPE html>
+    <html lang="pt-br">
+    <head>
+        <meta charset="UTF-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        <title>ELM Dashboard - Relatório de Resultados</title>
+        <style>
+            * { margin: 0; padding: 0; box-sizing: border-box; }
+            body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif, Arial; background: linear-gradient(135deg, #8B1538 0%, #A91E4A 50%, #6B1429 100%); min-height: 100vh; color: #333; }
+            .dashboard-container { max-width: 1400px; margin: 0 auto; padding: 20px; }
+            .header { background: rgba(255, 255, 255, 0.95); backdrop-filter: blur(10px); border-radius: 20px; padding: 30px; margin-bottom: 30px; text-align: center; box-shadow: 0 8px 32px rgba(0, 0, 0, 0.1); border: 1px solid rgba(255, 255, 255, 0.2); }
+            .header h1 { font-size: 2.5em; background: linear-gradient(45deg, #8B1538, #A91E4A); -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text; margin-bottom: 10px; }
+            .subtitle { font-size: 1.2em; color: #666; font-weight: 300; }
+            .stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 20px; margin-bottom: 30px; }
+            .stat-card { background: rgba(255, 255, 255, 0.95); backdrop-filter: blur(10px); border-radius: 15px; padding: 25px; box-shadow: 0 8px 32px rgba(0, 0, 0, 0.1); border: 1px solid rgba(255, 255, 255, 0.2); transition: transform 0.3s ease, box-shadow 0.3s ease; }
+            .stat-card:hover { transform: translateY(-5px); box-shadow: 0 12px 40px rgba(0, 0, 0, 0.15); }
+            .stat-card.best { border-left: 10px solid #A5D7A7; } .stat-card.worst { border-left: 10px solid #f9a19a; }
+            .card-header { display: flex; align-items: center; margin-bottom: 20px; }
+            .card-icon { width: 50px; height: 50px; border-radius: 50%; display: flex; align-items: center; justify-content: center; margin-right: 15px; font-size: 1.5em; font-weight: bold; color: white; }
+            .card-icon.best { background: linear-gradient(45deg, #4CAF50, #66BB6A); }
+            .card-icon.worst { background: linear-gradient(45deg, #f44336, #EF5350); }
+            .card-title { font-size: 1.3em; font-weight: 600; }
+            .metric-row { display: flex; justify-content: space-between; align-items: center; padding: 12px 0; border-bottom: 1px solid rgba(0, 0, 0, 0.05); }
+            .metric-row:last-child { border-bottom: none; }
+            .metric-label { font-weight: 500; color: #555; }
+            .metric-value { font-weight: 600; padding: 4px 12px; border-radius: 20px; }
+            .metric-value.best { background: rgba(76, 175, 80, 0.1); }
+            .metric-value.worst { background: rgba(244, 67, 54, 0.1); }
+            .cm-container { text-align: center; margin-top: 20px; }
+            .cm-image { max-width: 70%; height: auto; border-radius: 5px; box-shadow: 0 4px 15px rgba(0, 0, 0, 0.1); }
+            .kernels-section { background: rgba(255, 255, 255, 0.95); backdrop-filter: blur(10px); border-radius: 20px; padding: 30px; box-shadow: 0 8px 32px rgba(0, 0, 0, 0.1); border: 1px solid rgba(255, 255, 255, 0.2); }
+            .section-title { font-size: 2em; margin-bottom: 20px; font-weight: 600; background: linear-gradient(45deg, #8B1538, #A91E4A); -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text; }
+            .kernel-group { margin-bottom: 40px; }
+            .kernel-title { font-size: 1.5em; font-weight: 600; margin-bottom: 20px; padding: 15px 20px; color: white; border-radius: 10px; text-align: center; background: linear-gradient(45deg, #8B1538, #A91E4A); }
+            .kernel-results { display: grid; grid-template-columns: repeat(auto-fit, minmax(450px, 1fr)); gap: 20px; }
+            .result-card { background: rgba(255, 255, 255, 0.9); border-radius: 15px; padding: 25px; box-shadow: 0 4px 20px rgba(0, 0, 0, 0.1); transition: transform 0.3s ease; }
+            .result-card:hover { transform: translateY(-3px); }
+            .result-card.best { border: 2px solid #4CAF50; } .result-card.worst { border: 2px solid #f44336; }
+            .result-header { display: flex; align-items: center; margin-bottom: 20px; }
+            .result-icon { width: 40px; height: 40px; border-radius: 50%; display: flex; align-items: center; justify-content: center; margin-right: 12px; color: white; font-weight: bold; }
+            .logo-ufpe { height: 150px; width: auto; }
+            .result-icon.best { background: #4CAF50; } .result-icon.worst { background: #f44336; }
+            .result-title { font-size: 1.2em; font-weight: 600; }
+            .metrics-list { list-style: none; margin-bottom: 20px; }
+            .metrics-list li { padding: 8px 0; border-bottom: 1px solid rgba(0, 0, 0, 0.05); display: flex; justify-content: space-between; align-items: center; }
+            .metrics-list li:last-child { border-bottom: none; }
+            .metric-name { font-weight: 500; color: #555; }
+            .metric-val { font-weight: 600; }
+            @keyframes fadeInUp { from { opacity: 0; transform: translateY(30px); } to { opacity: 1; transform: translateY(0); } }
+            .stat-card, .kernels-section { animation: fadeInUp 0.6s ease forwards; }
+        </style>
+    </head>
+    <body>
+        <div class="dashboard-container">
+            <div class="header">
+                <img src="../../src/ufpe_logo.png" alt="Logotipo da UFPE" class="logo-ufpe">
+                <h1>ELM - Avaliação de Parâmetros</h1>
+                <p class="subtitle">
+                    
+                        A acurácia de teste é a métrica de escolha para os resultados
+                    
+                </p>
+            </div>
+
+            <div class="stats-grid">
+                <div class="stat-card best">
+                    <div class="card-header"><div class="card-icon best">🏆</div><div class="card-title">Melhor Desempenho Global</div></div>
+                    <div class="metric-row"><span class="metric-label">Configuração (n_hidden)</span><span class="metric-value best">200</span></div>
+                    <div class="metric-row"><span class="metric-label">Melhor Ativação</span><span class="metric-value best">sigmoid</span></div>
+                    <div class="metric-row">
+                        <span class="metric-label">
+                            Acurácia de Treino
+                        </span>
+                        <span class="metric-value best">
+                            93.15%
+                            
+                                &plusmn; 0.31%
+                            
+                        </span>
+                    </div>
+                    <div class="metric-row">
+                        <span class="metric-label">
+                            Acurácia de Teste
+                        </span>
+                        <span class="metric-value best">
+                            91.00%
+                            
+                                &plusmn; 2.22%
+                            
+                        </span>
+                    </div>
+                    <div class="metric-row">
+                        <span class="metric-label">Tempo de Treino</span>
+                        <span class="metric-value best">
+                            0.5377s
+                            
+                                &plusmn; 0.0473s
+                            
+                        </span>
+                    </div>
+                    <div class="metric-row">
+                        <span class="metric-label">Tempo de Teste</span>
+                        <span class="metric-value best">
+                            0.0049s
+                            
+                                &plusmn; 0.0123s
+                            
+                        </span>
+                    </div>
+                    
+                    <div class="cm-container">
+                        <img class="cm-image" src="elm_report_images/cm_global_best.png" alt="Matriz de Confusão - Melhor Global">
+                    </div>
+                    
+                </div>
+
+                <div class="stat-card worst">
+                    <div class="card-header"><div class="card-icon worst">💎</div><div class="card-title">Pior Desempenho Global</div></div>
+                    <div class="metric-row"><span class="metric-label">Configuração (n_hidden)</span><span class="metric-value worst">1000</span></div>
+                    <div class="metric-row"><span class="metric-label">Pior Ativação</span><span class="metric-value worst">radbas</span></div>
+                    <div class="metric-row">
+                        <span class="metric-label">
+                            Acurácia de Treino
+                        </span>
+                        <span class="metric-value worst">
+                            98.62%
+                            
+                                &plusmn; 0.23%
+                            
+                        </span>
+                    </div>
+                    <div class="metric-row">
+                        <span class="metric-label">
+                            Acurácia de Teste
+                        </span>
+                        <span class="metric-value worst">
+                            84.34%
+                            
+                                &plusmn; 3.49%
+                            
+                        </span>
+                    </div>
+                    <div class="metric-row">
+                        <span class="metric-label">Tempo de Treino</span>
+                        <span class="metric-value worst">
+                            5.9245s
+                            
+                                &plusmn; 0.0835s
+                            
+                        </span>
+                    </div>
+                    <div class="metric-row">
+                        <span class="metric-label">Tempo de Teste</span>
+                        <span class="metric-value worst">
+                            0.0619s
+                            
+                                &plusmn; 0.0197s
+                            
+                        </span>
+                    </div>
+                    
+                    <div class="cm-container">
+                        <img class="cm-image" src="elm_report_images/cm_global_worst.png" alt="Matriz de Confusão - Pior Global">
+                    </div>
+                    
+                </div>
+            </div>
+
+            <div class="kernels-section">
+                <h2 class="section-title">Resumo por Função de Ativação</h2>
+                
+                <div class="kernel-group">
+                    <div class="kernel-title">Função de Ativação: sigmoid</div>
+                    <div class="kernel-results">
+                        
+                        <div class="result-card best">
+                            <div class="result-header"><div class="result-icon best">👍</div><div class="result-title">Melhor Cenário</div></div>
+                            <ul class="metrics-list">
+                                <li><span class="metric-name">Configuração (n_hidden):</span><span class="metric-val">200</span></li>
+                                <li>
+                                    <span class="metric-name">
+                                        Acurácia de Teste
+                                    </span>
+                                    <span class="metric-val">
+                                        91.00%
+                                        
+                                            &plusmn; 2.22%
+                                        
+                                    </span>
+                                </li>
+                                <li><span class="metric-name">Tempo de Teste:</span><span class="metric-val">0.0049s &plusmn; 0.0123s</span></li>
+                                <li>
+                                    <span class="metric-name">
+                                        Acurácia de Treino
+                                    </span>
+                                    <span class="metric-val">
+                                        93.15%
+                                        
+                                            &plusmn; 0.31%
+                                        
+                                    </span>
+                                </li>
+                                <li><span class="metric-name">Tempo de Treino:</span><span class="metric-val">0.5377s &plusmn; 0.0473s</span></li>
+                            </ul>
+                            
+                            <div class="cm-container"><img class="cm-image" src="elm_report_images/cm_act_sigmoid_best_test.png" alt="MC Melhor Teste sigmoid"></div>
+                            
+                        </div>
+                        
+
+                        
+                        <div class="result-card worst">
+                            <div class="result-header"><div class="result-icon worst">💎</div><div class="result-title">Pior Cenário</div></div>
+                            <ul class="metrics-list">
+                                <li><span class="metric-name">Configuração (n_hidden):</span><span class="metric-val">1000</span></li>
+                                <li>
+                                    <span class="metric-name">
+                                        Acurácia de Teste
+                                    </span>
+                                    <span class="metric-val">
+                                        85.94%
+                                        
+                                            &plusmn; 1.94%
+                                        
+                                    </span>
+                                </li>
+                                <li><span class="metric-name">Tempo de Teste:</span><span class="metric-val">0.0670s &plusmn; 0.0212s</span></li>
+                                <li>
+                                    <span class="metric-name">
+                                        Acurácia de Treino
+                                    </span>
+                                    <span class="metric-val">
+                                        99.12%
+                                        
+                                            &plusmn; 0.14%
+                                        
+                                    </span>
+                                </li>
+                                <li><span class="metric-name">Tempo de Treino:</span><span class="metric-val">5.7901s &plusmn; 0.0750s</span></li>
+                            </ul>
+                            
+                            <div class="cm-container"><img class="cm-image" src="elm_report_images/cm_act_sigmoid_worst_test.png" alt="MC Pior Teste sigmoid"></div>
+                            
+                        </div>
+                        
+                    </div>
+                </div>
+                
+                <div class="kernel-group">
+                    <div class="kernel-title">Função de Ativação: linear</div>
+                    <div class="kernel-results">
+                        
+                        <div class="result-card best">
+                            <div class="result-header"><div class="result-icon best">👍</div><div class="result-title">Melhor Cenário</div></div>
+                            <ul class="metrics-list">
+                                <li><span class="metric-name">Configuração (n_hidden):</span><span class="metric-val">200</span></li>
+                                <li>
+                                    <span class="metric-name">
+                                        Acurácia de Teste
+                                    </span>
+                                    <span class="metric-val">
+                                        87.89%
+                                        
+                                            &plusmn; 1.68%
+                                        
+                                    </span>
+                                </li>
+                                <li><span class="metric-name">Tempo de Teste:</span><span class="metric-val">0.0003s &plusmn; 0.0000s</span></li>
+                                <li>
+                                    <span class="metric-name">
+                                        Acurácia de Treino
+                                    </span>
+                                    <span class="metric-val">
+                                        89.08%
+                                        
+                                            &plusmn; 0.22%
+                                        
+                                    </span>
+                                </li>
+                                <li><span class="metric-name">Tempo de Treino:</span><span class="metric-val">0.4683s &plusmn; 0.0429s</span></li>
+                            </ul>
+                            
+                            <div class="cm-container"><img class="cm-image" src="elm_report_images/cm_act_linear_best_test.png" alt="MC Melhor Teste linear"></div>
+                            
+                        </div>
+                        
+
+                        
+                        <div class="result-card worst">
+                            <div class="result-header"><div class="result-icon worst">💎</div><div class="result-title">Pior Cenário</div></div>
+                            <ul class="metrics-list">
+                                <li><span class="metric-name">Configuração (n_hidden):</span><span class="metric-val">50</span></li>
+                                <li>
+                                    <span class="metric-name">
+                                        Acurácia de Teste
+                                    </span>
+                                    <span class="metric-val">
+                                        86.82%
+                                        
+                                            &plusmn; 2.02%
+                                        
+                                    </span>
+                                </li>
+                                <li><span class="metric-name">Tempo de Teste:</span><span class="metric-val">0.0001s &plusmn; 0.0000s</span></li>
+                                <li>
+                                    <span class="metric-name">
+                                        Acurácia de Treino
+                                    </span>
+                                    <span class="metric-val">
+                                        88.36%
+                                        
+                                            &plusmn; 0.24%
+                                        
+                                    </span>
+                                </li>
+                                <li><span class="metric-name">Tempo de Treino:</span><span class="metric-val">0.0744s &plusmn; 0.0205s</span></li>
+                            </ul>
+                            
+                            <div class="cm-container"><img class="cm-image" src="elm_report_images/cm_act_linear_worst_test.png" alt="MC Pior Teste linear"></div>
+                            
+                        </div>
+                        
+                    </div>
+                </div>
+                
+                <div class="kernel-group">
+                    <div class="kernel-title">Função de Ativação: radbas</div>
+                    <div class="kernel-results">
+                        
+                        <div class="result-card best">
+                            <div class="result-header"><div class="result-icon best">👍</div><div class="result-title">Melhor Cenário</div></div>
+                            <ul class="metrics-list">
+                                <li><span class="metric-name">Configuração (n_hidden):</span><span class="metric-val">200</span></li>
+                                <li>
+                                    <span class="metric-name">
+                                        Acurácia de Teste
+                                    </span>
+                                    <span class="metric-val">
+                                        89.40%
+                                        
+                                            &plusmn; 2.39%
+                                        
+                                    </span>
+                                </li>
+                                <li><span class="metric-name">Tempo de Teste:</span><span class="metric-val">0.0138s &plusmn; 0.0264s</span></li>
+                                <li>
+                                    <span class="metric-name">
+                                        Acurácia de Treino
+                                    </span>
+                                    <span class="metric-val">
+                                        92.12%
+                                        
+                                            &plusmn; 0.46%
+                                        
+                                    </span>
+                                </li>
+                                <li><span class="metric-name">Tempo de Treino:</span><span class="metric-val">0.5585s &plusmn; 0.0455s</span></li>
+                            </ul>
+                            
+                            <div class="cm-container"><img class="cm-image" src="elm_report_images/cm_act_radbas_best_test.png" alt="MC Melhor Teste radbas"></div>
+                            
+                        </div>
+                        
+
+                        
+                        <div class="result-card worst">
+                            <div class="result-header"><div class="result-icon worst">💎</div><div class="result-title">Pior Cenário</div></div>
+                            <ul class="metrics-list">
+                                <li><span class="metric-name">Configuração (n_hidden):</span><span class="metric-val">1000</span></li>
+                                <li>
+                                    <span class="metric-name">
+                                        Acurácia de Teste
+                                    </span>
+                                    <span class="metric-val">
+                                        84.34%
+                                        
+                                            &plusmn; 3.49%
+                                        
+                                    </span>
+                                </li>
+                                <li><span class="metric-name">Tempo de Teste:</span><span class="metric-val">0.0619s &plusmn; 0.0197s</span></li>
+                                <li>
+                                    <span class="metric-name">
+                                        Acurácia de Treino
+                                    </span>
+                                    <span class="metric-val">
+                                        98.62%
+                                        
+                                            &plusmn; 0.23%
+                                        
+                                    </span>
+                                </li>
+                                <li><span class="metric-name">Tempo de Treino:</span><span class="metric-val">5.9245s &plusmn; 0.0835s</span></li>
+                            </ul>
+                            
+                            <div class="cm-container"><img class="cm-image" src="elm_report_images/cm_act_radbas_worst_test.png" alt="MC Pior Teste radbas"></div>
+                            
+                        </div>
+                        
+                    </div>
+                </div>
+                
+            </div>
+            
+            
+            <div class="kernels-section" style="margin-top: 40px;">
+                <h2 class="section-title">🔍 Diagnósticos Automáticos</h2>
+                <p style="color: #666; margin-bottom: 30px; font-size: 1.1em;">
+                    Análise detalhada do desempenho de cada kernel com recomendações específicas
+                </p>
+                
+                
+                <div class="diagnosis-card status-good" style="background: rgba(255, 255, 255, 0.95); border-radius: 15px; padding: 25px; margin-bottom: 20px; border-left: 5px solid 
+                #28a745
+                ;">
+                    
+                    <div style="display: flex; align-items: center; margin-bottom: 15px;">
+                        <div style="font-size: 2em; margin-right: 15px;">
+                            ✅
+                            
+                        </div>
+                        <div>
+                            <h3 style="margin: 0; font-size: 1.5em; color: #333;">sigmoid</h3>
+                            
+                        </div>
+                    </div>
+                    
+                    <div style="background: #f8f9fa; padding: 15px; border-radius: 8px; margin-bottom: 15px;">
+                        <strong style="color: #555;">📝 Explicação:</strong>
+                        <p style="margin: 10px 0 0 0; line-height: 1.6; color: #666;">O kernel 'sigmoid' apresenta bom desempenho (86.9% ± 2.7%).</p>
+                    </div>
+                    
+                    <div style="background: #d4edda; padding: 15px; border-radius: 8px; border-left: 3px solid #28a745;">
+                        <strong style="color: #555;">💡 Recomendação:</strong>
+                        <p style="margin: 10px 0 0 0; line-height: 1.6; color: #666;">Kernel adequado para uso em produção.</p>
+                    </div>
+                </div>
+                
+                <div class="diagnosis-card status-good" style="background: rgba(255, 255, 255, 0.95); border-radius: 15px; padding: 25px; margin-bottom: 20px; border-left: 5px solid 
+                #28a745
+                ;">
+                    
+                    <div style="display: flex; align-items: center; margin-bottom: 15px;">
+                        <div style="font-size: 2em; margin-right: 15px;">
+                            ✅
+                            
+                        </div>
+                        <div>
+                            <h3 style="margin: 0; font-size: 1.5em; color: #333;">linear</h3>
+                            
+                        </div>
+                    </div>
+                    
+                    <div style="background: #f8f9fa; padding: 15px; border-radius: 8px; margin-bottom: 15px;">
+                        <strong style="color: #555;">📝 Explicação:</strong>
+                        <p style="margin: 10px 0 0 0; line-height: 1.6; color: #666;">O kernel 'linear' apresenta bom desempenho (86.8% ± 2.0%).</p>
+                    </div>
+                    
+                    <div style="background: #d4edda; padding: 15px; border-radius: 8px; border-left: 3px solid #28a745;">
+                        <strong style="color: #555;">💡 Recomendação:</strong>
+                        <p style="margin: 10px 0 0 0; line-height: 1.6; color: #666;">Kernel adequado para uso em produção.</p>
+                    </div>
+                </div>
+                
+                <div class="diagnosis-card status-good" style="background: rgba(255, 255, 255, 0.95); border-radius: 15px; padding: 25px; margin-bottom: 20px; border-left: 5px solid 
+                #28a745
+                ;">
+                    
+                    <div style="display: flex; align-items: center; margin-bottom: 15px;">
+                        <div style="font-size: 2em; margin-right: 15px;">
+                            ✅
+                            
+                        </div>
+                        <div>
+                            <h3 style="margin: 0; font-size: 1.5em; color: #333;">radbas</h3>
+                            
+                        </div>
+                    </div>
+                    
+                    <div style="background: #f8f9fa; padding: 15px; border-radius: 8px; margin-bottom: 15px;">
+                        <strong style="color: #555;">📝 Explicação:</strong>
+                        <p style="margin: 10px 0 0 0; line-height: 1.6; color: #666;">O kernel 'radbas' apresenta bom desempenho (85.8% ± 2.4%).</p>
+                    </div>
+                    
+                    <div style="background: #d4edda; padding: 15px; border-radius: 8px; border-left: 3px solid #28a745;">
+                        <strong style="color: #555;">💡 Recomendação:</strong>
+                        <p style="margin: 10px 0 0 0; line-height: 1.6; color: #666;">Kernel adequado para uso em produção.</p>
+                    </div>
+                </div>
+                
+            </div>
+            
+        </div>
+    </body>
+    </html>
+    

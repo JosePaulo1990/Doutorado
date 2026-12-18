@@ -1,0 +1,24 @@
+Passo-a-passo para execução:
+1. Na pasta FeatureExtractor ativar o ambiente:
+	source myenv/bin/activate
+
+2. Extrair as características:
+	python extract_features_corrigido.py -model resnet -data_benign benign -data_malware malware
+2.1 Dentro da pasta FeatureExtractor será criado o arquivo TransferLearningAntivirus.csv, este arquivo será a entrada dos Classifiers.
+
+3. Dentro de cada Classifier, copiar o arquivo do passo anterior.
+3.1 Abra o terminal na pasta do respectivo Classifier e faça a ativação do ambiente igual no passo 1.
+3.2 Para o ELM:
+	python melmParameters_professor.py \                                      
+	  -tall TransferLearningAntivirus.csv \
+	  -ty 1 \
+	  -nh 50,200,1000 \
+	  -af sigmoid,linear,radbas \
+	  -sd 42 \
+	  -kfold 10 \
+	  -v
+3.3 Para o SVM:
+	python converter_libsvm.py TransferLearningAntivirus.csv Dados_Normalizado.libsvm
+	python svmParameters_professor_s.py -dataset Dados_Normalizado.libsvm
+3.4 Para o RandomForest:
+	python rfParameters_s.py  -dataset TransferLearningAntivirus.csv
