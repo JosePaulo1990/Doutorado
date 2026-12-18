@@ -1,0 +1,26 @@
+Exemplo 1: Usando a variante Small (rápido, recomendado para teste)
+
+python extract_features_dinov2.py \
+    -variant dinov2_vits14_reg \
+    -data_benign ./benign \
+    -data_malware ./malware
+    
+Exemplo 2: Usando a variante Base (mais preciso)
+
+python extract_features_dinov2.py \
+    -variant dinov2_vitb14_reg \
+    -data_benign ./benign \
+    -data_malware ./malware \
+    -image_size 518
+    
+
+Exemplo 3: Forçando CPU (caso não tenha GPU)
+
+python extract_features_dinov2.py \
+    -variant dinov2_vits14_reg \
+    -data_benign ./benign \
+    -data_malware ./malware \
+    -device cpu
+
+
+
