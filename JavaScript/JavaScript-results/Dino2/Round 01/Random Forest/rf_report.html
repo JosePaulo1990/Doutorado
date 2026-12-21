@@ -1,0 +1,47 @@
+
+    <!DOCTYPE html>
+    <html lang="pt-br">
+    <head>
+        <meta charset="UTF-8"><title>Dashboard Random Forest</title>
+        <style>
+            body { font-family: 'Segoe UI', sans-serif; background: linear-gradient(135deg, #1e3c72 0%, #2a5298 100%); min-height: 100vh; color: #333; margin: 0; padding: 20px; }
+            .container { max-width: 1200px; margin: 0 auto; }
+            .header { background: rgba(255,255,255,0.95); border-radius: 15px; padding: 30px; text-align: center; margin-bottom: 30px; }
+            .header h1 { color: #1e3c72; margin: 0; }
+            .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(350px, 1fr)); gap: 20px; }
+            .card { background: rgba(255,255,255,0.95); border-radius: 15px; padding: 25px; box-shadow: 0 8px 32px rgba(0,0,0,0.1); }
+            .card.best { border-left: 8px solid #28a745; }
+            .card.worst { border-left: 8px solid #dc3545; }
+            .metric { display: flex; justify-content: space-between; padding: 10px 0; border-bottom: 1px solid #eee; }
+            .metric:last-child { border-bottom: none; }
+            .val { font-weight: bold; color: #1e3c72; }
+            img { max-width: 100%; border-radius: 8px; margin-top: 15px; }
+        </style>
+    </head>
+    <body>
+        <div class="container">
+            <div class="header">
+                <h1>Random Forest - Relatório de Avaliação</h1>
+                <p>Avaliação de hiperparâmetros via K-Fold Cross Validation (0=Benigno, 1=Malware)</p>
+            </div>
+            <div class="grid">
+                <div class="card best">
+                    <h2>🏆 Melhor Configuração</h2>
+                    <div class="metric"><span>Parâmetros:</span><span class="val">200 árvores, depth=∞</span></div>
+                    <div class="metric"><span>Acurácia Treino:</span><span class="val">100.00% ± 0.00%</span></div>
+                    <div class="metric"><span>Acurácia Teste:</span><span class="val">93.53% ± 1.64%</span></div>
+                    <div class="metric"><span>Tempo Treino:</span><span class="val">6.47s</span></div>
+                    <img src="rf_report_images/cm_best.png" alt="Matriz de Confusão Melhor">
+                </div>
+                <div class="card worst">
+                    <h2>📉 Pior Configuração</h2>
+                    <div class="metric"><span>Parâmetros:</span><span class="val">10 árvores, depth=∞</span></div>
+                    <div class="metric"><span>Acurácia Treino:</span><span class="val">99.61% ± 0.07%</span></div>
+                    <div class="metric"><span>Acurácia Teste:</span><span class="val">91.97% ± 2.40%</span></div>
+                    <div class="metric"><span>Tempo Treino:</span><span class="val">0.26s</span></div>
+                </div>
+            </div>
+        </div>
+    </body>
+    </html>
+    
